@@ -173,7 +173,7 @@ export async function createSea({ base = 'assets/sea/', renderer, scene }) {
   const root = new THREE.Group(); root.name = 'sea'; root.rotation.order = 'XYZ';
   const sea = { root, calmK: 0, weather: '', SEA };
   const loader = new THREE.TextureLoader(), cache = {};
-  const sky = n => cache[n] ||= loader.loadAsync(base + n + '.webp').then(t => { t.wrapS = THREE.RepeatWrapping; t.wrapT = THREE.ClampToEdgeWrapping; t.generateMipmaps = false; t.minFilter = t.magFilter = THREE.LinearFilter; t.colorSpace = THREE.NoColorSpace; t.flipY = true; return t; });
+  const sky = n => cache[n] ||= loader.loadAsync(base + n + '.webp').then(t => { t.wrapS = THREE.RepeatWrapping; t.wrapT = THREE.ClampToEdgeWrapping; t.generateMipmaps = false; t.minFilter = t.magFilter = THREE.LinearFilter; t.colorSpace = THREE.NoColorSpace; t.flipY = true; return t; }).catch(e => { delete cache[n]; throw e; });
 
   const tWave = bake(renderer, 512, THREE.HalfFloatType, BAKE_WAVES), tFoam = bake(renderer, 512, THREE.UnsignedByteType, BAKE_FOAM);
   const cubeRT = new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });

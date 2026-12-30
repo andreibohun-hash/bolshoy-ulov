@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { SPECIES, BINS, DECK, LEVELS, PLAY, SHIP, VERSION } from './cfg.js';
 import { createCore, ST, DT } from './core.js';
+import { createGullLife } from './gull-life.js';
 import { createStage } from './stage.js';
 import { createInput } from './input.js';
 
@@ -12,7 +13,9 @@ const nil = new Proxy(function () {}, { get: (t, k) => k === 'then' ? undefined 
 const real = x => x && !x.isNil;
 
 /* ───────── сохранение ───────── */
-const KEY = 'bolshoy-ulov.v1', fresh0 = () => ({ level: 0, runs: {}, done: [], seen: [], unlockAll: false, muted: false, sens: 1, lefty: false, taught: 0 });
+/* дев-сборка (или localhost с ?dev): панель читов и своё сохранение — обе ссылки на одном домене, прогресс не должен смешиваться */
+const BUILD = document.querySelector('meta[name=build]'), DEV = !!BUILD || (Q.has('dev') && /^(localhost|127\.)/.test(location.hostname)); let dev = null;
+const KEY = DEV ? 'bolshoy-ulov.dev.v1' : 'bolshoy-ulov.v1', fresh0 = () => ({ level: 0, runs: {}, done: [], seen: [], unlockAll: DEV, muted: false, sens: 1, lefty: false, taught: 0 });
 let save = fresh0(); try { Object.assign(save, JSON.parse(localStorage.getItem(KEY)) || {}); save.level = clamp(save.level | 0, 0, LEVELS.length - 1); for (const k of ['done', 'seen']) if (!Array.isArray(save[k])) save[k] = []; if (!save.runs || typeof save.runs !== 'object') save.runs = {}; } catch { save = fresh0(); }
 const store = () => { try { localStorage.setItem(KEY, JSON.stringify(save)); } catch {} };
 const log = (kind, name, info = '') => console.log('[game] ' + JSON.stringify({ t: +(performance.now() / 1000).toFixed(3), kind, name, info: String(info) }));
@@ -25,7 +28,7 @@ const mod = async (path, make) => { total++; let r = nil; if (!(Q.get('off') || 
 let stage; try { stage = createStage(canvas, app); } catch (e) { $('load').textContent = 'Не удалось включить 3D-графику. Обнови страницу.'; throw e; }
 const { scene, cam, eye, grade } = stage;
 if (save.q >= 0 && save.q < 2 && Date.now() - (save.qAt || 0) < 864e5) stage.setQuality(save.q); else if (stage.touch && ((navigator.deviceMemory || 8) <= 4 || (navigator.hardwareConcurrency || 8) <= 4)) stage.setQuality(1);
-let C, crit = nil, ship = nil, sea = nil, giant = nil, gull = nil, hands = nil, fx = nil, lens = nil, sound = nil, ui = nil, cinema = nil, input, screen = 'boot', level = 0, acc = 0, last = 0, res = null, ftue = null;
+let life = null, C, crit = nil, ship = nil, sea = nil, giant = nil, gull = nil, hands = nil, fx = nil, lens = nil, sound = nil, ui = nil, cinema = nil, input, screen = 'boot', level = 0, acc = 0, last = 0, res = null, ftue = null;
 canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); keep(); }); canvas.addEventListener('webglcontextrestored', () => location.reload());
 
 async function boot() {
@@ -46,12 +49,15 @@ async function boot() {
   stage.onResize = (w, h) => { input.release(); ui.resize(w, h); }; for (const n of ['pointerup', 'touchend', 'click', 'keydown']) addEventListener(n, () => sound.unlock(), { capture: true, passive: true }); ui.resize(stage.W, stage.H); sound.setMuted(save.muted);
   addEventListener('resize', () => stage.resize()); addEventListener('orientationchange', () => setTimeout(() => stage.resize(), 140)); setInterval(() => { stage.resize(); keep(); }, 5000);
   document.addEventListener('visibilitychange', () => { if (document.hidden) { keep(); if (screen === 'play') go('pause'); } }); addEventListener('pagehide', keep);
+  const EYE = new V(), crown = () => { if (!C.L.giant || !real(giant) || !giant.eyes) return 0; let y = 0; for (const e of giant.eyes) { e.getWorldPosition(EYE); y = Math.max(y, EYE.y + .52); } return y; };   // макушка над глазом: снято лучом с модели
+  if (real(gull)) life = api.gull = createGullLife({ gull, vec: () => new V(), core: () => C, crown, sound: (n, v) => sound.play(n, { v }) });
   cinema = await mod('cinema', m => m.createCinema({ THREE, stage, crit, ship, sea, giant, gull, hands, fx, lens, sound, ui, api }));
-  if (/unlock/.test(HASH)) { save.unlockAll = true; store(); } const m = HASH.match(/^(play|level|intro|cinema|outro)=?(\d+)?/); await load(m && m[2] ? clamp(+m[2] - 1, 0, LEVELS.length - 1) : save.level, m && m[2] && Q.has('new')); progress(); try { warm(); } catch (e) { console.warn('прогрев: ' + (e.stack || e)); }
+  if (/unlock/.test(HASH)) { save.unlockAll = true; store(); } const m = HASH.match(/^(play|level|intro|cinema|outro)(?:=?(\d+))?$/); await load(m && m[2] ? clamp(+m[2] - 1, 0, LEVELS.length - 1) : save.level, m && m[2] && Q.has('new')); progress(); try { warm(); } catch (e) { console.warn('прогрев: ' + (e.stack || e)); }
+  if (DEV) try { dev = (await import('./dev.js')).createDev({ g: window.BOLSHOY_ULOV, app, api, cb, build: BUILD ? BUILD.content : 'локально' }); } catch (e) { console.warn('дев-панель: ' + (e.stack || e)); }
   $('load').remove(); try { sessionStorage.removeItem(RT); } catch {}
   if (m) go({ play: 'play', level: 'play', intro: 'cinema', cinema: 'cinema', outro: 'outro' }[m[1]]); else if (HASH && HASH !== 'unlock') go(HASH); else go('title'); requestAnimationFrame(frame); setInterval(() => { if (performance.now() - last > 200) tick(performance.now()); }, 100);
 }
-const api = { get core() { return C; }, get level() { return level; }, DT, ST, buzz, caps, step: () => C.step(), playPose: () => pose(0, true), log, prepare: () => prepare(), ts: 1, haulDone() { liveHaul = null; } };
+const api = { get core() { return C; }, get level() { return level; }, DT, ST, buzz, caps, step: () => C.step(), playPose: () => pose(0, true), log, prepare: () => prepare(), ts: 1, rate: 1, haulDone() { liveHaul = null; }, slots: () => slots(), jump: (i, s) => once(async () => { await load(i, true); progress(); if (s === 'play') prepare(); go(s); }) };
 const handLights = { sun: new THREE.DirectionalLight('#ffd9a8', 2), hemi: new THREE.HemisphereLight('#a9c6d6', '#5a4030', .8), lamp: new THREE.DirectionalLight('#ffcf98', 1.5) };
 
 /* первая отрисовка всего, что появится позже, — под экраном загрузки */
@@ -59,7 +65,7 @@ function warm() { fx.warm(); crit.warm(scene, cam); pose(.016, true); look3(.016
 
 /* ───────── рейс ───────── */
 const keyOf = i => LEVELS[i].id; let loading = false, baked = {};
-function keep() { if (!C || C.won || !C.landed || screen === 'cinema' || !(C.done || C.held.length)) return; save.runs[keyOf(level)] = C.save(); store(); }
+function keep() { if (!C || C.won || !C.landed || screen === 'cinema' || !(C.done || C.held.length) || !Number.isFinite(C.me.x + C.me.z + C.me.yaw + cam.position.x)) return; save.runs[keyOf(level)] = C.save(); store(); }
 async function load(i, anew) {
   level = i; const L = LEVELS[i]; if (anew) { delete save.runs[keyOf(i)]; store(); } tasks.length = 0; grabQ.length = 0; reserved.clear(); pour = null; liveHaul = null;
   C = createCore(L, { saved: save.runs[keyOf(i)], giant: !!L.giant }); C.baked = baked[L.id] || null; C.me.x = C.restored ? C.me.x : 0; if (real(giant) && giant.reset) giant.reset(); if (real(cinema) && cinema.clean) cinema.clean(); caps(); crit.bind(C); try { const w = sea.setWeather(L.weather); if (w && w.then) await w; } catch (e) { console.warn('небо не загрузилось, оставляю прежнее: ' + e); } if (real(sea) && sea.env) scene.environment = sea.env; sea.calm(C.calm); fx.setLight && real(fx) && fx.setLight(sea.light || { weather: L.weather });
@@ -202,7 +208,7 @@ let aimBin = -1;
 const P0 = {}; function pose(dt, snap) { const p = stage.playPose(dt || .0001, C.me, C.motion, SHIP.HEAD); if (snap) stage.apply(p); return p; }
 function deckWet() { const u = real(ship) && ship.deckMaterial; if (!u) return; const q = u.uniforms || u; if (q.uRain && sea.rainLevel !== undefined && real(sea)) q.uRain.value = sea.rainLevel; if (q.uFlood) q.uFlood.value = C.flood * .6; if (q.uFloodDir) q.uFloodDir.value && q.uFloodDir.value.set ? q.uFloodDir.value.set(C.floodDir, 0) : q.uFloodDir.value = C.floodDir; }
 const LK = new V(), QI = new THREE.Quaternion(); function look3(dt) {
-  const t = C.time, M = C.motion; sea.update(dt, t, M, cam); ship.update(dt, t, M); deckWet(); if (C.L.giant) { giant.update(dt, { look: LK.copy(cam.position), buried: clamp(C.left() / Math.max(60, C.n * .6), 0, 1), motion: M }); caps(); } gull.update(dt, { motion: M, look: cam.position }); crit.update(dt, cam, M); fx.update(dt, cam); lens.update(dt);
+  const t = C.time, M = C.motion; sea.update(dt, t, M, cam); ship.update(dt, t, M); deckWet(); if (C.L.giant) { giant.update(dt, { look: LK.copy(cam.position), buried: clamp(C.left() / Math.max(60, C.n * .6), 0, 1), motion: M }); caps(); } if (life && screen === 'play') life.update(dt); gull.update(dt, { motion: M, look: cam.position }); crit.update(dt, cam, M); fx.update(dt, cam); lens.update(dt);
   hands.update(dt, { cam, v: C.me.v || 0, bob: stage.eye.bob, motion: M }); 
   if (stage.hands) { QI.copy(cam.quaternion).invert(); const h = handLights; if (real(sea) && sea.sun) { h.sun.position.copy(sea.sun.position).sub(sea.sun.target ? sea.sun.target.position : W3.set(0, 0, 0)).normalize().applyQuaternion(QI).multiplyScalar(5); h.sun.color.copy(sea.sun.color); h.sun.intensity = sea.sun.intensity * .8; } if (real(sea) && sea.hemi) { h.hemi.color.copy(sea.hemi.color); h.hemi.groundColor.copy(sea.hemi.groundColor); h.hemi.intensity = sea.hemi.intensity * 1.5 + .5; h.hemi.position.set(0, 1, 0).applyQuaternion(QI); } h.lamp.position.set(-1.4, 2.2, 3.4); stage.handScene.environmentRotation.setFromQuaternion(QI); if (scene.environmentIntensity !== undefined) stage.handScene.environmentIntensity = scene.environmentIntensity; }
 }
@@ -211,7 +217,7 @@ function sounds(dt) {
 }
 let slow = 0, frames = 0, qT = 0, haulU = 0;
 function update(dt) {
-  clock += dt; stage.R.info.reset(); if (crit && crit.LOOK) crit.LOOK.TRIS = [150e3, 190e3, stage.touch ? 220e3 : 270e3][stage.q];   // вместе с качеством грубеет и куча
+  if (dev) dev.update(dt); clock += dt; stage.R.info.reset(); if (crit && crit.LOOK) crit.LOOK.TRIS = [150e3, 190e3, stage.touch ? 220e3 : 270e3][stage.q];   // вместе с качеством грубеет и куча
   const film = screen === 'cinema' || screen === 'title' || screen === 'outro', play = screen === 'play';
   if (play) { input.update(dt); const [x, y] = input.move(); C.input.x = x; C.input.y = y; if (pressed) { holdT += dt; if (holdT > PLAY.HOLD_REPEAT) { holdT = 0; act(true); } } follow(dt); runTasks(dt); grabs(); pouring(dt); }
   if (play || (film && real(cinema) && cinema.sim !== false) || (film && !real(cinema))) { acc = Math.min(acc + dt, DT * 3); while (acc >= DT) { C.step(); acc -= DT; } }
@@ -223,13 +229,13 @@ function update(dt) {
   look3(film ? dt * api.ts : dt); if (play) { wetHand(dt); aiming(dt); pointers(); tutor(dt); } if (play || (film && !(real(cinema) && cinema.mix))) sounds(dt); sound.update(dt);
 }
 function tick(now) {
-  const dt = clamp((now - last) / 1000 || 0, 0, .05); last = now; if (screen === 'pause' || screen === 'levels') { if (drawn < 2) { stage.render(dt); drawn++; } return; } drawn = 0; update(dt); stage.render(dt);
-  if (screen === 'play' && !document.hidden) { slow += dt; frames++; if (slow > 2.5) { const ms = slow / frames * 1000; if (ms > 23 && stage.q > 0 && ++qT > 1) { stage.setQuality(stage.q - 1); save.q = stage.q; save.qAt = Date.now(); store(); qT = 0; log('event', 'quality', stage.q); } else if (ms <= 23) qT = 0; slow = frames = 0; } }
+  const dt = clamp((now - last) / 1000 || 0, 0, .05); last = now; if (!(dt > 0)) return; if (screen === 'pause' || screen === 'levels') { if (drawn < 2) { stage.render(dt); drawn++; } return; } drawn = 0; if (dev) dev.tick(dt); if (!api.rate && screen === 'play') { stage.R.info.reset(); pose(0, true); crit.update(1e-4, cam, C.motion); } else for (let i = 0, n = Math.max(1, api.rate); i < n; i++) update(dt * Math.min(1, api.rate || 1)); stage.render(dt);
+  if (screen === 'play' && !document.hidden && !api.lockQ && api.rate === 1) { slow += dt; frames++; if (slow > 2.5) { const ms = slow / frames * 1000; if (ms > 23 && stage.q > 0 && ++qT > 1) { stage.setQuality(stage.q - 1); save.q = stage.q; save.qAt = Date.now(); store(); qT = 0; log('event', 'quality', stage.q); } else if (ms <= 23) qT = 0; slow = frames = 0; } }
 }
 let drawn = 0; function frame(now) { requestAnimationFrame(frame); if (!manual) tick(performance.now()); } let manual = false;
 
 window.BOLSHOY_ULOV = {
-  version: VERSION, THREE, stage, api, get core() { return C; }, get crit() { return crit; }, get ship() { return ship; }, get sea() { return sea; }, get giant() { return giant; }, get gull() { return gull; }, get hands() { return hands; }, get fx() { return fx; }, get lens() { return lens; }, get sound() { return sound; }, get ui() { return ui; }, get cinema() { return cinema; }, get screen() { return screen; }, get save() { return save; }, aim, input: () => input, tap, action, useBin, want, go, load, start, store,
+  version: VERSION, THREE, stage, api, get core() { return C; }, get crit() { return crit; }, get ship() { return ship; }, get sea() { return sea; }, get giant() { return giant; }, get gull() { return gull; }, lifeTop: () => life ? life.top(C) : 0, get hands() { return hands; }, get fx() { return fx; }, get lens() { return lens; }, get sound() { return sound; }, get ui() { return ui; }, get cinema() { return cinema; }, get screen() { return screen; }, get save() { return save; }, aim, input: () => input, tap, action, useBin, want, go, load, start, store,
   state: () => ({ screen, level: level + 1, done: C.done, n: C.n, left: C.left(), held: C.held.map(idOf), slots: C.slots(), time: +C.time.toFixed(1), me: { x: +C.me.x.toFixed(2), z: +C.me.z.toFixed(2), yaw: +C.me.yaw.toFixed(2) }, active: C.active, calls: stage.R.info.render.calls, tris: stage.R.info.render.triangles }),
   play: n => start((n || 1) - 1), goto: go, unlockAll() { save.unlockAll = true; store(); progress(); }, freeze(b = true) { manual = b; }, drive(sec, dt = 1 / 60) { manual = true; for (let t = 0; t < sec - 1e-6; t += dt) update(dt); stage.render(dt); return this.state(); }, look(yaw, pitch) { C.me.yaw = yaw; C.me.pitch = pitch; C.me.look = 9; },
 };

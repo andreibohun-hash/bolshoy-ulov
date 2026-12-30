@@ -41,7 +41,7 @@ export function createStage(canvas, app) {
 
   function targets() {
     const w = Math.round(S.W * S.dpr), h = Math.round(S.H * S.dpr); hdr && hdr.dispose(); mips.forEach(m => m.dispose()); mips.length = 0;
-    hdr = new THREE.WebGLRenderTarget(w, h, { ...o, depthBuffer: true, samples: S.q >= 1 ? 4 : 0 });
+    hdr = new THREE.WebGLRenderTarget(w, h, { ...o, depthBuffer: true, samples: S.q >= 2 && !S.touch ? 4 : S.q >= 1 ? 2 : 0 });
     let mw = w >> 1, mh = h >> 1; for (let i = 0; i < LV && mh > 6; i++) { mips.push(new THREE.WebGLRenderTarget(mw, mh, o)); mw >>= 1; mh >>= 1; }
   }
   S.touch = navigator.maxTouchPoints > 0 && matchMedia('(pointer:coarse)').matches || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
@@ -54,7 +54,7 @@ export function createStage(canvas, app) {
   /* координаты пальца → внутри #app */
   S.px = e => S.rot ? e.clientY : e.clientX; S.py = e => S.rot ? innerWidth - e.clientX : e.clientY;
   S.render = dt => {
-    S.time += dt; R.info.reset(); R.setRenderTarget(hdr); R.render(scene, cam);
+    S.time += dt; R.setRenderTarget(hdr); R.render(scene, cam);
     if (S.hands) { R.autoClear = false; R.clearDepth(); const sh = R.shadowMap.enabled; R.shadowMap.enabled = false; handScene.environment = scene.environment; R.render(handScene, handCam); R.shadowMap.enabled = sh; R.autoClear = true; }
     const g = S.grade; let src = hdr;
     mips.forEach((m, i) => { down.material.uniforms.t.value = src.texture; down.material.uniforms.first.value = i ? 0 : 1; down.material.uniforms.px.value.set(1 / src.width, 1 / src.height); blit(down, m); src = m; });
@@ -70,7 +70,7 @@ export function createStage(canvas, app) {
     E.x = me.x; E.z = me.z; E.yaw = me.yaw; E.pitch = me.pitch; E.v += (me.v - E.v) * Math.min(1, dt * 8); E.bob = me.walked * 2.3; E.shake *= Math.exp(-dt * 5.5); E.kv += (-E.kick * 190 - E.kv * 20) * dt; E.kick += E.kv * dt;
     E.roll += (motion.roll - E.roll) * Math.min(1, dt * 6); E.pit += (motion.pitch - E.pit) * Math.min(1, dt * 6); E.sv += ((-motion.roll * .55 - E.sway) * 26 - E.sv * 6.5) * dt; E.sway += E.sv * dt;
     const k = Math.min(1, E.v / 3), a = E.shake * E.shake, T = S.time * 27, n = s => Math.sin(T * 1.31 + s) * .6 + Math.sin(T * 2.17 + s * 2.3) * .4; P.pos.set(E.x + E.sway * .16 + n(1) * a * .05, E.y - Math.abs(Math.sin(E.bob)) * .042 * k + .02 * k + n(2) * a * .06, E.z);
-    q0.setFromEuler(eu2.set(-E.pit * head, 0, E.roll * head)); q1.setFromEuler(eu.set(E.pitch + E.kick + n(3) * a * .022, E.yaw + n(4) * a * .016, Math.cos(E.bob) * .004 * k + n(5) * a * .02 + E.sway * .04)); P.quat.copy(q0).multiply(q1); if (S.recoil) { P.pos.add(rv.copy(S.recoil.pos).applyQuaternion(P.quat)); P.quat.multiply(q0.setFromEuler(eu.set(S.recoil.rot.x, S.recoil.rot.y, S.recoil.rot.z))); } P.fov = S.fov - E.zoom * 6; return P;
+    q0.setFromEuler(eu2.set(-E.pit * head, 0, E.roll * head)); q1.setFromEuler(eu.set(E.pitch + E.kick + n(3) * a * .022, E.yaw + n(4) * a * .016, Math.cos(E.bob) * .004 * k + n(5) * a * .02 + E.sway * .04)); P.quat.copy(q0).multiply(q1); if (S.recoil) { P.pos.add(rv.copy(S.recoil.pos).applyQuaternion(P.quat)); if (S.recoil.lean) P.pos.add(S.recoil.lean); P.quat.multiply(q0.setFromEuler(eu.set(S.recoil.rot.x, S.recoil.rot.y, S.recoil.rot.z))); } P.fov = S.fov - E.zoom * 6; return P;
   };
   S.apply = p => { cam.position.copy(p.pos); cam.quaternion.copy(p.quat); if (Math.abs(cam.fov - p.fov) > .01) { cam.fov = p.fov; cam.updateProjectionMatrix(); } cam.updateMatrixWorld(); };
   S.setQuality = q => { S.q = q; S.resize(true); };

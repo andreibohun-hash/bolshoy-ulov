@@ -15,6 +15,7 @@ const TAU = Math.PI * 2;
 /* ───────── Скелет правой кисти ─────────
    Начало — запястье, пальцы вдоль −Z, ладонь вниз (−Y), большой палец слева (−X). dir — куда смотрит прямой палец.
    bind и bs — сгибы и разведение, при которых вылеплена сетка (тем же числом пользуется tools/hands/build.py через tools/hands/rig.json). */
+const SHOULDER = [.33, -.50, .10], ARM = [.72, .92];   // плечо в осях камеры; длина руки вблизи и на пределе, м
 export const RIG = {
   fingers: [
     { n: 'thumb', at: [-.030, -.010, -.028], dir: [-.68, -.20, -.70], len: [.046, .038, .033], r: [.0205, .0178, .0160], bind: [.05, .12, .12], bs: 0 },
@@ -310,7 +311,7 @@ class Hand {
   /* Рукав: кубическая кривая от запястья к плечу за кадром. У запястья она выходит вдоль кисти, поэтому сгиб всегда мягкий. */
   applyArm() {
     const W = this.op, q = this.oq, B = this.bones; B[0].position.copy(W); B[0].quaternion.copy(q);
-    const S = _d.set(.33, -.50, .10), back = _a.set(0, 0, 1).applyQuaternion(q), to = _b.copy(S).sub(W), D = to.length(); to.multiplyScalar(1 / D);
+    const S = _d.fromArray(SHOULDER), back = _a.set(0, 0, 1).applyQuaternion(q), to = _b.copy(S).sub(W), D = to.length(); to.multiplyScalar(1 / D);
     const cosA = clamp(back.dot(to), -1, 1), ang = Math.acos(cosA), lim = .62; // запястье гнётся не больше ~35° на первом узле
     const dir = ang > lim ? slerpDir(to, back, 1 - lim / ang * .55, V()) : back.clone().lerp(to, .45).normalize();
     const P1 = W.clone().addScaledVector(dir, Math.min(.26, D * .40)), P2 = S.clone().addScaledVector(to, -D * .22).add(_c.set(.05, -.07, 0));
@@ -363,7 +364,7 @@ class Hands {
     this.R = new Hand(0, tmpl); this.L = new Hand(1, tmpl); this.h = [this.R, this.L];
     for (const h of this.h) this.root.add(h.root);
     this.pool = {}; this.items = []; this.item = null; this.act = null; this.time = 0; this.grips = {};
-    this.F = F; this.releasePos = V(); this.recoil = { pos: V(), rot: V(), vp: V(), vr: V(), valueOf() { return Math.min(1, this.pos.length() * 14 + this.rot.length() * 9); } };
+    this.F = F; this.releasePos = V(); this.lean = { k: 0, hold: 0, to: V() }; this.recoil = { lean: V(), pos: V(), rot: V(), vp: V(), vr: V(), valueOf() { return Math.min(1, this.pos.length() * 14 + this.rot.length() * 9); } };
     this.cam = null; this.cq = new THREE.Quaternion(); this.cp = V(); this.lastCq = null; this.down = V(0, -1, 0); this.camV = V(); this.yaw = 0; this.pitch = 0; this.roll = 0;
     this.pushK = 0; this.pushG = 0; this.braceK = 0; this.braceG = 0; this.braceT = 9; this.pushT = 9; this.stepPh = 0; this.stepN = 0; this.lastThrow = -9; this.lastHand = 1; this.poseName = 'idle'; this.poseT = 0; this.poseSec = 0; this.wait = [];
     for (const h of this.h) h.go((p, q, t) => this.restGoal(h, p, q, t), .01);
@@ -505,9 +506,10 @@ class Hands {
   }
   toCam(v, out) { return out.copy(v).sub(this.cp).applyQuaternion(_q.copy(this.cq).invert()); }
   reachGoal(a, h, p, q) {
-    const P = this.toCam(a.target, _d), d = P.length(), de = clamp(d < .75 ? d : .75 + (d - .75) * .34, .42, 1.5); // дальше метра рука тянется не полностью, но на экране ложится точно на тварь
-    a.k = de / Math.max(d, .01); P.multiplyScalar(a.k);
-    if (h.k) P.x *= -1;
+    /* рука не длиннее человеческой: от плеча до твари не больше ARM. Дальше — достаёт наклон корпуса (lean), а ладонь на экране всё равно ложится точно на тварь */
+    const P = this.toCam(a.target, _d), d = P.length(); if (h.k) P.x *= -1;
+    const A = lerp(ARM[0], ARM[1], smooth((d - .7) / 1.8)), n = 1 / Math.max(d, .01), sx = a.two ? 0 : SHOULDER[0], b = (P.x * sx + P.y * SHOULDER[1] + P.z * SHOULDER[2]) * n, ss = sx * sx + SHOULDER[1] ** 2 + SHOULDER[2] ** 2;
+    const de = clamp(b + Math.sqrt(Math.max(.02, b * b - ss + A * A)), .40, Math.max(.40, d)); a.k = de * n; P.multiplyScalar(a.k);
     const f = V().copy(P).sub(_a.set(.27, -.40, .02)).normalize(); f.y -= .12;
     let u, c;
     if (a.two) { P.x += .15 * Math.min(1, a.k * 1.2); u = V(-.35, .9, .1); c = _b.set(0, -.035, -.09); f.x -= .04; f.y += .30 * smooth((d - .5) / .8); }
@@ -684,6 +686,8 @@ class Hands {
     }
     for (const x of this.items.slice()) { this.solveItem(x, dt); if (x.mode === 'stow' && x.t >= x.T) this.drop(x); }
     // отдача: ведущий прибавляет её к камере (метры и радианы в осях камеры: rot.x — кивок, y — рыскание, z — крен)
+    /* наклон корпуса: вдоль луча к твари, поэтому на экране она не уезжает; в серии взятий тело не качается туда-сюда, а остаётся наклонённым */
+    { const l = this.lean, a = this.act, on = a && a.kind === 'reach' && !a.hitDone; if (on) { l.hold = .16; l.to.copy(a.target).sub(this.cp); const d = l.to.length(); l.to.multiplyScalar(clamp((d - 1.1) * .22, 0, .42) / Math.max(d, .01)); } else l.hold -= dt; const go = l.hold > 0; this.recoil.lean.lerp(go ? l.to : _a.set(0, 0, 0), 1 - Math.exp(-dt * (go ? 15 : 6))); }
     const R = this.recoil; for (const [x, vv] of [[R.pos, R.vp], [R.rot, R.vr]]) { vv.addScaledVector(x, -230 * dt).multiplyScalar(Math.max(0, 1 - 19 * dt)); x.addScaledVector(vv, dt); }
   }
   runAct(dt) {

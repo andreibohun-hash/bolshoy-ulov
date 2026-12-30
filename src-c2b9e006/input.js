@@ -24,11 +24,11 @@ export function createInput(canvas, stage, h) {
     if (p.mode === 'look' || p.look) { I.dragging = [...ptr.values()].some(q => q.mode === 'look'); if (performance.now() - I.last > 60) I.vx = I.vy = 0; }
     if (cancel || p.mode === 'off') return; if (p.mode === 'ui' && !p.moved) { if (p.hit === 'pause') h.pause(); else if (p.hit && p.hit.slot !== undefined) h.slot(p.hit.slot); } else if (!p.mode && performance.now() - p.t < 450) h.tap(p.x0, p.y0);
   }
-  canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up); canvas.addEventListener('contextmenu', e => e.preventDefault());
+  canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up); canvas.addEventListener('lostpointercapture', e => { if (ptr.has(e.pointerId)) up({ pointerId: e.pointerId, type: 'pointercancel' }); }); canvas.addEventListener('contextmenu', e => e.preventDefault());
   canvas.addEventListener('wheel', e => { if (I.on) h.wheel(Math.sign(e.deltaY)); e.preventDefault(); }, { passive: false });
   addEventListener('keydown', e => { I.keys[e.code] = 1; if (e.repeat || !I.on) return; h.any(e); if (e.code === 'KeyE' || e.code === 'Space') { e.preventDefault(); h.action(true); } else if (e.code === 'Escape' || e.code === 'KeyP') h.pause(); else if (/^Digit[1-9]$/.test(e.code)) h.slot(+e.code[5] - 1); });
   addEventListener('keyup', e => { I.keys[e.code] = 0; if (e.code === 'KeyE' || e.code === 'Space') h.action(false); }); addEventListener('blur', () => { I.release(); });
-  I.release = () => { I.keys = {}; I.jx = I.jy = 0; I.vx = I.vy = 0; stick = null; act = null; for (const p of ptr.values()) p.mode = 'off'; h.stickAt(null); h.action(false); };
+  I.release = () => { I.keys = {}; I.dragging = false; I.jx = I.jy = 0; I.vx = I.vy = 0; stick = null; act = null; ptr.clear(); h.stickAt(null); h.action(false); };
   I.move = () => { const k = I.keys; let x = I.jx + (k.KeyD || k.ArrowRight ? 1 : 0) - (k.KeyA || k.ArrowLeft ? 1 : 0), y = I.jy + (k.KeyS || k.ArrowDown ? 1 : 0) - (k.KeyW || k.ArrowUp ? 1 : 0); const l = Math.hypot(x, y); return l > 1 ? [x / l, y / l] : [x, y]; };
   I.update = dt => { if (!I.dragging && (Math.abs(I.vx) + Math.abs(I.vy)) > .01) { h.look(I.vx * dt * 1000, I.vy * dt * 1000); const k = Math.exp(-dt * 13); I.vx *= k; I.vy *= k; } };   // короткий доезд после отпускания
   return I;

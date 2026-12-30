@@ -41,7 +41,7 @@ export function createStage(canvas, app) {
 
   function targets() {
     const w = Math.round(S.W * S.dpr), h = Math.round(S.H * S.dpr); hdr && hdr.dispose(); mips.forEach(m => m.dispose()); mips.length = 0;
-    hdr = new THREE.WebGLRenderTarget(w, h, { ...o, depthBuffer: true, samples: S.q >= 1 ? 4 : 0 });
+    hdr = new THREE.WebGLRenderTarget(w, h, { ...o, depthBuffer: true, samples: S.q >= 2 && !S.touch ? 4 : S.q >= 1 ? 2 : 0 });
     let mw = w >> 1, mh = h >> 1; for (let i = 0; i < LV && mh > 6; i++) { mips.push(new THREE.WebGLRenderTarget(mw, mh, o)); mw >>= 1; mh >>= 1; }
   }
   S.touch = navigator.maxTouchPoints > 0 && matchMedia('(pointer:coarse)').matches || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
@@ -54,7 +54,7 @@ export function createStage(canvas, app) {
   /* координаты пальца → внутри #app */
   S.px = e => S.rot ? e.clientY : e.clientX; S.py = e => S.rot ? innerWidth - e.clientX : e.clientY;
   S.render = dt => {
-    S.time += dt; R.info.reset(); R.setRenderTarget(hdr); R.render(scene, cam);
+    S.time += dt; R.setRenderTarget(hdr); R.render(scene, cam);
     if (S.hands) { R.autoClear = false; R.clearDepth(); const sh = R.shadowMap.enabled; R.shadowMap.enabled = false; handScene.environment = scene.environment; R.render(handScene, handCam); R.shadowMap.enabled = sh; R.autoClear = true; }
     const g = S.grade; let src = hdr;
     mips.forEach((m, i) => { down.material.uniforms.t.value = src.texture; down.material.uniforms.first.value = i ? 0 : 1; down.material.uniforms.px.value.set(1 / src.width, 1 / src.height); blit(down, m); src = m; });

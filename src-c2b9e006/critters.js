@@ -11,7 +11,9 @@ import { SPECIES, SP, BINS, DECK } from './cfg.js';
 import { stubGeometry, stubTexture } from './critters-stub.js';
 
 /* ───────── Настройки показа ───────── */
+const COARSE = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
 export const LOOK = {
+  PHONE: COARSE, TEX: [512, 1024, .8],   // на телефоне: карта мелочи, карта крупных, граница по длине тела, м
   LOD_PX: [165, 34], HYST: .13,          // длина тела на экране (точек CSS), выше которой lod0 / lod1; гистерезис
   TRIS: 300000,                          // предел треугольников кучи: выше — уровни сами грубеют
   TANK_MAX: 36, TANK_SUM: 12.5, TANK_LEN: 1.0, // видимых в баке; предел суммы длин (крупных меньше, не слипаются); предел длины крупной твари, м
@@ -173,7 +175,7 @@ function inject(sh, sp, lit) {
 }
 const makeSkin = (sp, map) => { const m = new THREE.MeshStandardMaterial({ map, roughness: 1, metalness: 0, side: THREE.DoubleSide }); m.onBeforeCompile = sh => inject(sh, sp, true); m.customProgramCacheKey = () => 'critter-skin'; m.envMapIntensity = 1; m.shadowSide = THREE.DoubleSide; return m; };
 const makeDepth = sp => { const m = new THREE.MeshDepthMaterial(); m.onBeforeCompile = sh => inject(sh, sp, false); m.customProgramCacheKey = () => 'critter-depth'; return m; };
-const makeMask = sp => { const m = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, fog: false, toneMapped: false }); m.onBeforeCompile = sh => inject(sh, sp, false); m.customProgramCacheKey = () => 'critter-mask'; return m; };
+const makeMask = (sp, color = 0xffffff) => { const m = new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, fog: false, toneMapped: false }); m.onBeforeCompile = sh => inject(sh, sp, false); m.customProgramCacheKey = () => 'critter-mask'; return m; };
 
 /* номера вместо цвета: RG — номер твари, B — удаление (0 — пусто). Только лежащие на палубе */
 const makeId = sp => { const m = makeMask(sp); m.blending = THREE.NoBlending; m.onBeforeCompile = sh => { inject(sh, sp, false); sh.fragmentShader = 'varying vec4 vW; varying vec4 vM;\nvoid main() { if (vM.x > .5) discard; float i = floor(vW.w + .5); gl_FragColor = vec4(mod(i, 256.) / 255., floor(i / 256.) / 255., (1. + floor(clamp(1. / gl_FragCoord.w / 20., 0., 1.) * 254.)) / 255., 1.); }'; }; m.customProgramCacheKey = () => 'critter-id'; return m; };
@@ -200,11 +202,23 @@ function limbs(geos, on) {
     for (const w of list) { let r = fan.get(w.k); if (!r) for (const q of fan.values()) if (!r || Math.abs(q.k - w.k) < Math.abs(r.k - w.k)) r = q; if (r) for (const i of w.v) { out[i * 4] = r.y; out[i * 4 + 1] = r.z; out[i * 4 + 2] = r.f; out[i * 4 + 3] = r.x1; } }
   }); return fan.size;
 }
+/* уменьшить карту до загрузки в видеопамять */
+async function shrink(t, size) {
+  const im = t.image; if (!im || Math.max(im.width, im.height) <= size) return; const k = size / Math.max(im.width, im.height), w = Math.round(im.width * k), h = Math.round(im.height * k); let r;
+  try { r = await createImageBitmap(im, { resizeWidth: w, resizeHeight: h, resizeQuality: 'high', premultiplyAlpha: 'none', colorSpaceConversion: 'none' }); if (r.width !== w) throw 0; } catch { r = document.createElement('canvas'); r.width = w; r.height = h; r.getContext('2d').drawImage(im, 0, 0, w, h); }
+  t.image = r; t.needsUpdate = true; im.close && im.close();
+}
+const texMB = t => { const i = t && t.image; return i ? i.width * i.height * 4 * 4 / 3 / 1048576 : 0; };
 const triCount = g => (g.index ? g.index.count : g.attributes.position.count) / 3;
 
 /* полуширина и полувысота тела на пяти станциях цепочки — для выбора пальцем */
 function profile(g, s, arms) {
   const P = g.attributes.position.array, A = g.attributes.aSoft.array, at = [s.at[0], (s.at[0] + s.at[1]) / 2, s.at[1], (s.at[1] + s.at[2]) / 2, s.at[2]], out = []; at.forEach((x, k) => { let w = 0, h = 0; for (let i = 0; i < P.length / 3; i++) if (Math.abs(P[i * 3] - x) < .085 && A[i * 4] < .3) { w = Math.max(w, Math.abs(P[i * 3 + 2])); h = Math.max(h, Math.abs(P[i * 3 + 1])); } const r = s.r[k >> 1], m = .93; if (arms && k < 2) return out.push(r * .55, s.v * .6); out.push(Math.max(.02, w ? w * s.len * m : r), Math.max(.02, h ? h * s.len * m : s.v)); }); return out;
+}
+/* наибольший вылет модели от оси (с плавниками, ногами, щупальцами) на семи станциях от хвоста до носа — чтобы отбирать тварей под пальцем и не терять мечи и хвосты */
+const stations = s => [-.5, s.at[0], (s.at[0] + s.at[1]) / 2, s.at[1], (s.at[1] + s.at[2]) / 2, s.at[2], .5];
+function reach(g, s, h, arms) {
+  const P = g.attributes.position.array, X = stations(s); return X.map((x, k) => { const a = k ? (X[k - 1] + x) / 2 : -9, b = k < 6 ? (x + X[k + 1]) / 2 : 9; let r = 0; for (let i = 0; i < P.length; i += 3) if (P[i] >= a - .03 && P[i] <= b + .03) r = Math.max(r, Math.hypot(P[i + 1], P[i + 2])); return (r + .045 + h.puff + (arms && k < 4 ? [.34, .28, .16, .08][k] : 0)) * s.len; });
 }
 function inst(geo, cap) { // общая форма + свой буфер экземпляров
   const g = new THREE.InstancedBufferGeometry(); g.index = geo.index; for (const k of SHARED) g.setAttribute(k, geo.attributes[k]);
@@ -234,9 +248,10 @@ export async function loadCritters({ base = 'assets/critters/', renderer = null,
       g.scene.traverse(o => { if (!o.isMesh) return; let q = o, m = null; while (q && !(m = /lod(\d)/i.exec(q.name))) q = q.parent; by[m ? +m[1] : 0] = fromMesh(o); map = map || o.material.map; });
       const g0 = by[0] || by[1] || by[2]; if (g0) { K.geo = [g0, by[1] || g0, by[2] || by[1] || g0]; K.map = map; K.stub = false; }
     } catch (e) { console.warn('критер', K.id, e.message); }
+    if (K.map && LOOK.PHONE) await shrink(K.map, SPECIES[K.sp].len < LOOK.TEX[2] ? LOOK.TEX[0] : LOOK.TEX[1]);
     if (!K.geo) { K.geo = [0, 1, 2].map(l => stubGeometry(K.id, l)); }
     K.limbs = limbs(K.geo, HAB[K.sp].limb[0] > 0); if (HAB[K.sp].limb[0] > 0 && !K.limbs) own[K.sp].uLimb.value.x = 0;
-    K.prof = profile(K.geo[0], SPECIES[K.sp], K.limbs > 0);
+    K.reach = reach(K.geo[0], SPECIES[K.sp], HAB[K.sp], K.limbs > 0); K.prof = profile(K.geo[0], SPECIES[K.sp], K.limbs > 0);
     if (!K.map) K.map = stubTexture(K.id); K.map.anisotropy = Math.min(8, renderer ? renderer.capabilities.getMaxAnisotropy() : 4);
     K.skin = makeSkin(K.sp, K.map); K.skinOne = makeSkin(K.sp, K.map); K.depth = makeDepth(K.sp); onProgress && onProgress(++done / kinds.length);
   }));
@@ -266,7 +281,7 @@ export async function loadCritters({ base = 'assets/critters/', renderer = null,
   })); shade.renderOrder = -1; shade.matrixAutoUpdate = false; shade.visible = false; root.add(shade); crit.deckShade = shade;
 
   /* ───────── привязка к уровню ───────── */
-  let core = null, cam3 = null, moved = null, last = null, keep = null, ups = null, sph = null, lod = null, scl = null, deep = null, lists = [], shadows = [], tick = 0, hDirty = true, shDirty = true;
+  let inLevel = null, core = null, cam3 = null, moved = null, last = null, keep = null, ups = null, sph = null, lod = null, scl = null, deep = null, lists = [], shadows = [], tick = 0, hDirty = true, shDirty = true;
   crit.bind = c => {
     core = c; const n = c.n, need = new Uint16Array(SPECIES.length); for (let i = 0; i < n; i++) need[c.sp[i]]++;
     last = new Float32Array(n * 11).fill(1e9); keep = new Float32Array(n * 3); ups = new Float32Array(n * 3); sph = new Float32Array(n * 4); lod = new Uint8Array(n).fill(2); scl = new Float32Array(n); moved = new Uint8Array(n); deep = new Float32Array(n).fill(1);
@@ -276,6 +291,8 @@ export async function loadCritters({ base = 'assets/critters/', renderer = null,
         lists[k] = K.geo.map((g, l) => { const o = meshOf(inst(g, m), K.skin); o.receiveShadow = true; o.name = K.id + l; root.add(o); return o; });
         const w = shadows[k] = meshOf(inst(K.geo[2], m), ghost, K.depth); w.castShadow = true; w.name = K.id + '-тень'; w.userData.n = 0; w.onBeforeShadow = () => { w.geometry.instanceCount = w.userData.n; }; w.onAfterShadow = () => { w.geometry.instanceCount = 0; }; root.add(w); }
       if (lists[k]) { for (const o of lists[k]) o.visible = m > 0, o.geometry.instanceCount = 0; shadows[k].visible = m > 0; shadows[k].userData.n = 0; } }
+    /* в видеопамяти — карты только этого рейса; снятая вернётся сама, если тварь понадобится в кино или в руке */
+    let mb = 0; for (const K of kinds) if (need[K.sp]) { mb += texMB(K.map); if (renderer) renderer.initTexture(K.map); } else K.map.dispose(); crit.stats.texMB = mb; inLevel = need;
     tanks = []; tankOf = new Int16Array(n).fill(-1); known = new Uint8Array(n); fresh = true; hDirty = shDirty = true; out = -1; shade.visible = true; tick = 0; buildTanks();
   };
   const ghost = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide });
@@ -383,7 +400,14 @@ export async function loadCritters({ base = 'assets/critters/', renderer = null,
     const R = renderer, rt = R.getRenderTarget(), ac = R.autoClear, al = R.getClearAlpha(), sm = R.shadowMap.autoUpdate, su = R.shadowMap.needsUpdate, ar = R.info.autoReset; R.getClearColor(clr); R.info.autoReset = false; R.shadowMap.autoUpdate = false; R.shadowMap.needsUpdate = false; R.autoClear = true; R.setClearColor(0, 0);
     R.setRenderTarget(target); R.render(sc, cm); R.setRenderTarget(rt); R.setClearColor(clr, al); R.autoClear = ac; R.shadowMap.autoUpdate = sm; R.shadowMap.needsUpdate = su; R.info.autoReset = ar;
   }
-  let out = -1; const MS = 512, mask = new THREE.WebGLRenderTarget(MS, MS, { depthBuffer: false, generateMipmaps: false }), mScene = new THREE.Scene(), mCam = new THREE.Camera(), mMesh = {}, crop = new THREE.Matrix4(), v4 = new THREE.Vector4(), clr = new THREE.Color(); mCam.matrixAutoUpdate = false; mScene.matrixWorldAutoUpdate = false;
+  /* твари j на экране: семь станций в долях полукадра (sX, sY), удаление sW и радиус sR (мир). Продолжения за крайние точки — по касательной */
+  const sX = new Float32Array(7), sY = new Float32Array(7), sW = new Float32Array(7), sR = new Float32Array(7);
+  function project(j, e) {
+    const K = kinds[core.sp[j]], s = SPECIES[K.sp], p = core.p, o = j * 9, ka = (s.at[0] + .5) / (s.at[1] - s.at[0]), kb = (.5 - s.at[2]) / (s.at[2] - s.at[1]);
+    for (let q = 0; q < 7; q++) { let x, y, z; if (q === 0 || q === 6) { const a = q ? o + 6 : o, b = o + 3, k = q ? kb : ka; x = p[a] + (p[a] - p[b]) * k; y = p[a + 1] + (p[a + 1] - p[b + 1]) * k; z = p[a + 2] + (p[a + 2] - p[b + 2]) * k; } else { const v = o + (q - 1 >> 1) * 3; if (q & 1) { x = p[v]; y = p[v + 1]; z = p[v + 2]; } else { x = (p[v] + p[v + 3]) * .5; y = (p[v + 1] + p[v + 4]) * .5; z = (p[v + 2] + p[v + 5]) * .5; } }
+      const w = e[3] * x + e[7] * y + e[11] * z + e[15], d = Math.max(w, .05); sW[q] = w; sX[q] = (e[0] * x + e[4] * y + e[8] * z + e[12]) / d; sY[q] = (e[1] * x + e[5] * y + e[9] * z + e[13]) / d; sR[q] = K.reach[q] * scl[j]; }
+  }
+  let out = -1; const MS = 512, mask = new THREE.WebGLRenderTarget(MS, MS, { generateMipmaps: false }), mScene = new THREE.Scene(), mCam = new THREE.Camera(), mMesh = {}, tX = new Float32Array(5), tY = new Float32Array(5), tZ = new Float32Array(5), occ = [], occN = new Uint8Array(SPECIES.length), OCC = 24, crop = new THREE.Matrix4(), v4 = new THREE.Vector4(), clr = new THREE.Color(); mCam.matrixAutoUpdate = false; mScene.matrixWorldAutoUpdate = false;
   const ring = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ transparent: true, depthTest: false, depthWrite: false, toneMapped: false, uniforms: { m: { value: mask.texture }, r: { value: new THREE.Vector4() }, px: { value: new THREE.Vector2() }, c: { value: new THREE.Color(1, .86, .55) }, k: { value: 0 }, uT: U.uT },
     vertexShader: 'uniform vec4 r; varying vec2 v; void main() { v = uv; gl_Position = vec4(r.xy + position.xy * r.zw, 0., 1.); }',
     fragmentShader: `uniform sampler2D m; uniform vec2 px; uniform vec3 c; uniform float k, uT; varying vec2 v;
@@ -395,10 +419,20 @@ export async function loadCritters({ base = 'assets/critters/', renderer = null,
   function contour(cam) {
     ring.visible = false; if (out < 0 || !renderer || (core.st[out] !== ST_DECK && core.st[out] !== ST_FLY)) return; const i = out, k = core.sp[i], o = i * 9, p = core.p, s = SPECIES[k];
     /* прямоугольник на экране */
-    let x0 = 9, x1 = -9, y0 = 9, y1 = -9; const e = pv.elements; for (let q = -1; q < 4; q++) { let x, y, z; if (q < 0) { x = p[o] + (p[o] - p[o + 3]) * .5; y = p[o + 1] + (p[o + 1] - p[o + 4]) * .5; z = p[o + 2] + (p[o + 2] - p[o + 5]) * .5; } else if (q === 3) { x = p[o + 6] + (p[o + 6] - p[o + 3]) * .6; y = p[o + 7] + (p[o + 7] - p[o + 4]) * .6; z = p[o + 8] + (p[o + 8] - p[o + 5]) * .6; } else { x = p[o + q * 3]; y = p[o + q * 3 + 1]; z = p[o + q * 3 + 2]; }
-      const w = e[3] * x + e[7] * y + e[11] * z + e[15]; if (w < .12) continue; const X = (e[0] * x + e[4] * y + e[8] * z + e[12]) / w, Y = (e[1] * x + e[5] * y + e[9] * z + e[13]) / w, r = (s.r[1] * 1.35 + .05) / w, rx = r * cam.projectionMatrix.elements[0], ry = r * cam.projectionMatrix.elements[5]; x0 = Math.min(x0, X - rx); x1 = Math.max(x1, X + rx); y0 = Math.min(y0, Y - ry); y1 = Math.max(y1, Y + ry); }
+    let x0 = 9, x1 = -9, y0 = 9, y1 = -9; const e = pv.elements; tX.fill(9); for (let q = -1; q < 4; q++) { let x, y, z; if (q < 0) { x = p[o] + (p[o] - p[o + 3]) * .5; y = p[o + 1] + (p[o + 1] - p[o + 4]) * .5; z = p[o + 2] + (p[o + 2] - p[o + 5]) * .5; } else if (q === 3) { x = p[o + 6] + (p[o + 6] - p[o + 3]) * .6; y = p[o + 7] + (p[o + 7] - p[o + 4]) * .6; z = p[o + 8] + (p[o + 8] - p[o + 5]) * .6; } else { x = p[o + q * 3]; y = p[o + q * 3 + 1]; z = p[o + q * 3 + 2]; }
+      const w = e[3] * x + e[7] * y + e[11] * z + e[15]; if (w < .12) continue; const X = (e[0] * x + e[4] * y + e[8] * z + e[12]) / w, Y = (e[1] * x + e[5] * y + e[9] * z + e[13]) / w, r = (s.r[1] * 1.35 + .05) / w, rx = r * cam.projectionMatrix.elements[0], ry = r * cam.projectionMatrix.elements[5]; tX[q + 1] = X; tY[q + 1] = Y; tZ[q + 1] = w; x0 = Math.min(x0, X - rx); x1 = Math.max(x1, X + rx); y0 = Math.min(y0, Y - ry); y1 = Math.max(y1, Y + ry); }
     x0 = Math.max(x0, -1.04); y0 = Math.max(y0, -1.04); x1 = Math.min(x1, 1.04); y1 = Math.min(y1, 1.04); if (x1 <= x0 || y1 <= y0) return; const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, hx = (x1 - x0) / 2, hy = (y1 - y0) / 2;
-    const m = mMesh[k] || (mMesh[k] = meshOf(inst(kinds[k].geo[1], 1), makeMask(k))); put(m.geometry, 0, p, o, core.flop[i], core.puff[i], core.seed[i], ups, i * 3, scl[i], 1, 0, 0, core.st[i] === ST_DECK ? 0 : 1); flush(m.geometry, 1); for (const q of [...mScene.children]) if (q !== m) mScene.remove(q); if (!m.parent) mScene.add(m);
+    const lv = Math.min(1, lod[i]), key = k * 3 + lv, m = mMesh[key] || (mMesh[key] = meshOf(inst(kinds[k].geo[lv], 1), makeMask(k))); put(m.geometry, 0, p, o, core.flop[i], core.puff[i], core.seed[i], ups, i * 3, scl[i], 1, 0, 0, core.st[i] === ST_DECK ? 0 : 1); flush(m.geometry, 1); for (const q in mMesh) mMesh[q].visible = mMesh[q] === m; if (!m.parent) mScene.add(m);
+    /* соседи, которые могут закрыть: пересекают прямоугольник и не целиком позади. Рисуются чёрным со своей глубиной — остаётся только видимая часть силуэта */
+    occN.fill(0); const far = Math.hypot(sph[i * 4] - camP.x, sph[i * 4 + 1] - camP.y, sph[i * 4 + 2] - camP.z) + sph[i * 4 + 3], P0 = cam.projectionMatrix.elements[0], P5 = cam.projectionMatrix.elements[5]; let nb = 0;
+    for (let j = 0; j < core.n; j++) { if (j === i || core.st[j] !== ST_DECK) continue; const x = sph[j * 4], y = sph[j * 4 + 1], z = sph[j * 4 + 2], r = sph[j * 4 + 3], w = e[3] * x + e[7] * y + e[11] * z + e[15]; if (w < -r || Math.hypot(x - camP.x, y - camP.y, z - camP.z) - r > far) continue;
+      project(j, e); let near = false; for (let q = 0; q < 6 && !near; q++) {
+        const wa = sW[q], wb = sW[q + 1], R = Math.max(sR[q], sR[q + 1]), wm = Math.min(wa, wb); if (wm < R + .1) { near = Math.max(wa, wb) > -R; continue; } const g = R / wm; if (Math.max(sX[q], sX[q + 1]) + g * P0 < x0 || Math.min(sX[q], sX[q + 1]) - g * P0 > x1 || Math.max(sY[q], sY[q + 1]) + g * P5 < y0 || Math.min(sY[q], sY[q + 1]) - g * P5 > y1) continue;
+        /* глубже всего тела цели в этом месте экрана — закрыть не может */
+        const X = (sX[q] + sX[q + 1]) / 2, Y = (sY[q] + sY[q + 1]) / 2; let t0 = 1e9, dz = 0; for (let c = 0; c < 5; c++) { const t = Math.abs(tX[c] - X) + Math.abs(tY[c] - Y); if (t < t0) { t0 = t; dz = tZ[c]; } } near = wm - R < dz + s.r[1] * .5; }
+      if (!near) continue;
+      const h = core.sp[j]; if (occN[h] >= OCC) continue; const q = occ[h] || (occ[h] = meshOf(inst(kinds[h].geo[1], OCC), makeMask(h, 0))); if (!q.parent) mScene.add(q); put(q.geometry, occN[h]++, p, j * 9, core.flop[j], core.puff[j], core.seed[j], ups, j * 3, scl[j], 1, 0, 0, 0); nb++; }
+    for (let h = 0; h < occ.length; h++) if (occ[h]) { occ[h].visible = occN[h] > 0; flush(occ[h].geometry, occN[h]); } crit.stats.outlineNear = nb; crit.stats.outlineTris = occ.reduce((a, o, h) => a + (o ? occN[h] * o.geometry.userData.tris : 0), 0);
     crop.set(1 / hx, 0, 0, -cx / hx, 0, 1 / hy, 0, -cy / hy, 0, 0, 1, 0, 0, 0, 0, 1); mCam.projectionMatrix.multiplyMatrices(crop, cam.projectionMatrix); mCam.matrixWorld.copy(cam.matrixWorld); mCam.matrixWorldInverse.copy(cam.matrixWorldInverse); mCam.matrixWorldAutoUpdate = false;
     offscreen(mask, mScene, mCam);
     const u = ring.material.uniforms, W = view * cam.projectionMatrix.elements[5] / cam.projectionMatrix.elements[0]; u.r.value.set(cx, cy, hx, hy); u.px.value.set(1 / (hx * W), 1 / (hy * view)); ringK += (1 - ringK) * .3; u.k.value = ringK * (.90 + .10 * Math.sin(crit.time * 5)); ring.visible = true;
@@ -424,11 +458,20 @@ export async function loadCritters({ base = 'assets/critters/', renderer = null,
 
   /* ───────── точный тап: номера тварей рисуются в квадратик под пальцем — та же гнутость, те же уровни, что на экране. Раз в касание ─────────
      x, y, W, H — точки CSS; попал в тварь — она, пусто — ближайшая к центру в радиусе. Показывает то, что было в последнем crit.update */
-  const PN = 48, pRT = new THREE.WebGLRenderTarget(PN, PN, { generateMipmaps: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }), pScene = new THREE.Scene(), pCam = new THREE.Camera(), pBuf = new Uint8Array(PN * PN * 4), pMesh = []; pScene.matrixWorldAutoUpdate = false; pCam.matrixAutoUpdate = pCam.matrixWorldAutoUpdate = false;
+  const PN = 48, pRT = new THREE.WebGLRenderTarget(PN, PN, { generateMipmaps: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }), pScene = new THREE.Scene(), pCam = new THREE.Camera(), pBuf = new Uint8Array(PN * PN * 4), pMesh = [], pN = new Uint16Array(SPECIES.length * 3), pvA = new THREE.Matrix4(); pScene.matrixWorldAutoUpdate = false; pCam.matrixAutoUpdate = pCam.matrixWorldAutoUpdate = false;
+  /* рисуются только те, чей силуэт (семь кругов вдоль тела) задевает круг пальца. Точнее (по направлениям сечения, с отсевом закрытых) пробовал: −12 % треугольников за +1 мс процессора — не стоит того. Уровень брать экранный: с lod1 точность падает до 90 % */
   function idPass(x, y, rr, cam, W, H) {
-    const nx = x / W * 2 - 1, ny = 1 - y / H * 2, sx = W / (2 * rr), sy = H / (2 * rr);
-    for (let k = 0; k < lists.length; k++) if (lists[k]) for (let v = 0; v < 3; v++) { const src = lists[k][v], j = k * 3 + v; let m = pMesh[j]; if (!m) { m = pMesh[j] = meshOf(src.geometry, kinds[k].idm || (kinds[k].idm = makeId(k))); pScene.add(m); } m.geometry = src.geometry; m.visible = src.visible && src.geometry.instanceCount > 0; }
-    cam.updateMatrixWorld(); crop.set(sx, 0, 0, -nx * sx, 0, sy, 0, -ny * sy, 0, 0, 1, 0, 0, 0, 0, 1); pCam.projectionMatrix.multiplyMatrices(crop, cam.projectionMatrix); pCam.projectionMatrixInverse.copy(pCam.projectionMatrix).invert(); pCam.matrixWorld.copy(cam.matrixWorld); pCam.matrixWorldInverse.copy(cam.matrixWorldInverse);
+    const T0 = performance.now(), nx = x / W * 2 - 1, ny = 1 - y / H * 2, sx = W / (2 * rr), sy = H / (2 * rr);
+    cam.updateMatrixWorld(); pvA.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); const e0 = pvA.elements, P5 = cam.projectionMatrix.elements[5], as = W / H, pad = rr * 2.84 / H; pN.fill(0); let tris = 0; // радиус пальца в долях полувысоты: 2·rr/H, по углам квадрата ×√2
+    for (let j = 0; j < core.n; j++) {
+      if (core.st[j] !== ST_DECK) continue; { const x = sph[j * 4], y = sph[j * 4 + 1], z = sph[j * 4 + 2], r = SPECIES[core.sp[j]].len * .8 + .25, w = e0[3] * x + e0[7] * y + e0[11] * z + e0[15]; if (w < -r) continue; if (w > r + .1) { const X = ((e0[0] * x + e0[4] * y + e0[8] * z + e0[12]) / w - nx) * as, Y = (e0[1] * x + e0[5] * y + e0[9] * z + e0[13]) / w - ny, q = 1.3 * r * P5 / (w - r * .6) + pad; if (X * X + Y * Y > q * q && !LOOK.PICK_ALL) continue; } }
+      project(j, e0); let hit = !!LOOK.PICK_ALL; for (let q = 0; q < 6 && !hit; q++) { const wa = sW[q], wb = sW[q + 1], R = Math.max(sR[q], sR[q + 1]), wm = Math.min(wa, wb); if (wm < R * .6 + .1) { hit = Math.max(wa, wb) > -R; continue; }
+        const ax = (sX[q] - nx) * as, ay = sY[q] - ny, bx = (sX[q + 1] - sX[q]) * as, by = sY[q + 1] - sY[q], t = clamp(-(ax * bx + ay * by) / (bx * bx + by * by + 1e-9), 0, 1), dx = ax + bx * t, dy = ay + by * t, g = R * P5 / wm + pad; hit = dx * dx + dy * dy < g * g; }
+      if (!hit) continue; const k = core.sp[j], lv = lod[j], key = k * 3 + lv; let m = pMesh[key]; if (!m || pN[key] >= m.geometry.userData.cap) { const g = inst(kinds[k].geo[lv], m ? m.geometry.userData.cap * 2 : 12); if (m) { g.userData.arr.set(m.geometry.userData.arr); drop(m.geometry); m.geometry = g; } else { m = pMesh[key] = meshOf(g, kinds[k].idm || (kinds[k].idm = makeId(k))); pScene.add(m); } }
+      put(m.geometry, pN[key]++, core.p, j * 9, core.flop[j], core.puff[j], core.seed[j], ups, j * 3, scl[j], j, 0, 0, 0); tris += m.geometry.userData.tris;
+    }
+    for (let q = 0; q < pMesh.length; q++) if (pMesh[q]) { pMesh[q].visible = pN[q] > 0; flush(pMesh[q].geometry, pN[q]); } crit.stats.pickTris = tris; crit.stats.pickMs = performance.now() - T0;
+    crop.set(sx, 0, 0, -nx * sx, 0, sy, 0, -ny * sy, 0, 0, 1, 0, 0, 0, 0, 1); pCam.projectionMatrix.multiplyMatrices(crop, cam.projectionMatrix); pCam.projectionMatrixInverse.copy(pCam.projectionMatrix).invert(); pCam.matrixWorld.copy(cam.matrixWorld); pCam.matrixWorldInverse.copy(cam.matrixWorldInverse);
     offscreen(pRT, pScene, pCam); const e = cam.projectionMatrix.elements; return Math.hypot(1, nx / e[0], ny / e[5]); // во сколько раз дальность по лучу больше глубины
   }
   /* ближайшая к центру тварь; stick — прежняя цель держится, пока она не дальше keepPx от центра */
@@ -460,7 +503,7 @@ export async function loadCritters({ base = 'assets/critters/', renderer = null,
   };
 
   crit.warm = async (scene, cam) => { // текстуры и все программы заранее, чтобы первый кадр не дёрнул
-    if (!renderer) return; for (const K of kinds) renderer.initTexture(K.map); const o = out; if (core && core.n) { out = Math.max(0, core.st.indexOf(ST_DECK)); try { contour(cam); } catch {} out = o; }
+    if (!renderer) return; for (const K of kinds) if (!inLevel || inLevel[K.sp]) renderer.initTexture(K.map); const o = out; if (core && core.n) { out = Math.max(0, core.st.indexOf(ST_DECK)); try { contour(cam); } catch {} out = o; }
     try { crit.pickAt(view, view / 2, 16, cam, view * 2, view); } catch {}
     ring.visible = true; let w; try { w = renderer.compileAsync(scene, cam); } catch { renderer.compile(scene, cam); } ring.visible = false; await w;
   };

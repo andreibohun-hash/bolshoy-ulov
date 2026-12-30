@@ -30,22 +30,24 @@ canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); keep(); }
 
 async function boot() {
   const R = stage.R, opt = { renderer: R };
-  [sound, ui, fx, lens] = await Promise.all([mod('sound', m => m.createSound()), mod('ui', m => m.createUI($('ui'), cb)), mod('fx', m => m.createFx({ scene, renderer: R, stage })), mod('lens', m => m.createLens(opt))]);
+  fetch('assets/layout.json').then(r => r.json()).then(d => { baked = d; }).catch(() => {});
+  [sound, ui, fx, lens] = await Promise.all([mod('sound', m => m.createSound()), mod('ui', m => m.createUI($('ui'), cb)), mod('fx', m => m.createFx({ scene, renderer: R, stage })), mod('lens', m => stage.half === THREE.HalfFloatType ? m.createLens(opt) : null)]);
   const critP = mod('critters', m => m.loadCritters({ ...opt, scene, cam }));
   [crit, ship, sea, giant, gull, hands] = await Promise.all([critP, mod('ship', m => m.loadShip(opt)), mod('sea', m => m.createSea({ ...opt, scene })), mod('giant', m => m.loadGiant(opt)), mod('gull', m => m.loadGull(opt)), critP.then(c => mod('hands', m => m.loadHands({ ...opt, crit: c })))]);
   for (const x of [crit, ship, sea, giant, gull]) if (real(x) && x.root && !x.root.parent) scene.add(x.root);
+  for (const x of [giant, gull, hands]) if (real(x) && x.root) x.root.traverse(o => { if (o.isSkinnedMesh) o.frustumCulled = false; });   // костяные сетки всегда рядом, а их сфера считается по всем вершинам
   if (real(sea) && sea.env) scene.environment = sea.env; if (!real(sea)) { scene.add(new THREE.HemisphereLight('#bcd6e6', '#3a2a20', 1.4)); const d = new THREE.DirectionalLight('#ffd7a0', 2.4); d.position.set(-6, 9, -8); scene.add(d); }
   if (!real(ship)) { const d = new THREE.Mesh(new THREE.PlaneGeometry(12, 18).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: '#2c2a28', roughness: .5 })); d.receiveShadow = true; scene.add(d); }
-  if (real(sea) && sea.sun) { const s = sea.sun; s.castShadow = true; s.shadow.mapSize.set(2048, 2048); const c = s.shadow.camera; c.left = -9; c.right = 9; c.top = 10; c.bottom = -10; c.near = .5; c.far = 60; s.shadow.bias = -.0005; s.shadow.normalBias = .03; s.shadow.radius = 3; c.updateProjectionMatrix(); }
+  if (real(sea) && sea.sun) { const s = sea.sun; s.castShadow = true; s.shadow.mapSize.setScalar(stage.touch ? 1024 : 2048); const c = s.shadow.camera; c.left = -9; c.right = 9; c.top = 10; c.bottom = -10; c.near = .5; c.far = 60; s.shadow.bias = -.0005; s.shadow.normalBias = .03; s.shadow.radius = 3; c.updateProjectionMatrix(); }
   if (real(hands) && hands.root) { stage.handScene.add(hands.root); stage.hands = true; stage.recoil = hands.recoil && hands.recoil.pos ? hands.recoil : null; const h = handLights; stage.handScene.add(h.sun, h.sun.target, h.hemi, h.lamp, h.lamp.target); }
   stage.setLens(real(lens) ? lens : null);
   if (real(crit)) crit.setBins(BINS.map((b, k) => { const s = real(ship) && ship.bins && ship.bins[k]; const box = s && s.water && s.water.isBox3 ? s.water : new THREE.Box3(new V(b.at[0] - (b.dir[0] ? b.d : b.w) / 2 + .1, .3, b.at[1] - (b.dir[0] ? b.w : b.d) / 2 + .1), new V(b.at[0] + (b.dir[0] ? b.d : b.w) / 2 - .1, 1.28, b.at[1] + (b.dir[0] ? b.w : b.d) / 2 - .1)); return { box, level: 1, kind: b.kind }; }));
-  input = createInput(canvas, stage, { hit: (x, y) => screen === 'play' && real(ui) ? ui.hit(x, y) : null, tap, look, action, stickAt: (x, y, dx, dy) => x === null || x === undefined ? ui.stick(null) : ui.stick(x, y, dx, dy), slot: n => cb.onSlot(n), pause: () => screen === 'play' && cb.onPause(true), any: () => { sound.unlock(); if (screen === 'cinema') ui.skipTap && ui.skipTap(); if (screen === 'title' && !real(ui)) cb.onStart(); }, wheel: d => { if (C.held.length > 1) C.select(d > 0 ? 0 : C.held.length - 2); }, friction: sp => aim.near && sp < .6 ? 1 - PLAY.AIM_FRICTION * .6 : 1, sens: () => save.sens || 1, lefty: () => save.lefty });
-  stage.onResize = (w, h) => ui.resize(w, h); ui.resize(stage.W, stage.H); sound.setMuted(save.muted);
+  input = createInput(canvas, stage, { hit: (x, y) => screen === 'play' && real(ui) ? ui.hit(x, y) : null, tap, look, action, stickAt: (x, y, dx, dy) => x === null || x === undefined ? ui.stick(null) : ui.stick(x, y, dx, dy), slot: n => cb.onSlot(n), pause: () => screen === 'play' && cb.onPause(true), any: () => { sound.unlock(); if (screen === 'cinema' || screen === 'outro') ui.skipTap && ui.skipTap(); if (screen === 'title' && !real(ui)) cb.onStart(); }, wheel: d => { if (C.held.length > 1) C.select(d > 0 ? 0 : C.held.length - 2); }, friction: sp => aim.near && sp < .6 ? 1 - PLAY.AIM_FRICTION * .6 : 1, sens: () => save.sens || 1, lefty: () => save.lefty });
+  stage.onResize = (w, h) => { input.release(); ui.resize(w, h); }; for (const n of ['pointerup', 'touchend', 'click', 'keydown']) addEventListener(n, () => sound.unlock(), { capture: true, passive: true }); ui.resize(stage.W, stage.H); sound.setMuted(save.muted);
   addEventListener('resize', () => stage.resize()); addEventListener('orientationchange', () => setTimeout(() => stage.resize(), 140)); setInterval(() => { stage.resize(); keep(); }, 5000);
   document.addEventListener('visibilitychange', () => { if (document.hidden) { keep(); if (screen === 'play') go('pause'); } }); addEventListener('pagehide', keep);
   cinema = await mod('cinema', m => m.createCinema({ THREE, stage, crit, ship, sea, giant, gull, hands, fx, lens, sound, ui, api }));
-  if (/unlock/.test(HASH)) { save.unlockAll = true; store(); } const m = HASH.match(/^(play|level|intro|cinema|outro)=?(\d+)?/); await load(m && m[2] ? clamp(+m[2] - 1, 0, LEVELS.length - 1) : save.level, m && m[2] && Q.has('new')); progress(); warm();
+  if (/unlock/.test(HASH)) { save.unlockAll = true; store(); } const m = HASH.match(/^(play|level|intro|cinema|outro)=?(\d+)?/); await load(m && m[2] ? clamp(+m[2] - 1, 0, LEVELS.length - 1) : save.level, m && m[2] && Q.has('new')); progress(); try { warm(); } catch (e) { console.warn('прогрев: ' + (e.stack || e)); }
   $('load').remove(); try { sessionStorage.removeItem(RT); } catch {}
   if (m) go({ play: 'play', level: 'play', intro: 'cinema', cinema: 'cinema', outro: 'outro' }[m[1]]); else if (HASH && HASH !== 'unlock') go(HASH); else go('title'); requestAnimationFrame(frame); setInterval(() => { if (performance.now() - last > 200) tick(performance.now()); }, 100);
 }
@@ -56,11 +58,11 @@ const handLights = { sun: new THREE.DirectionalLight('#ffd9a8', 2), hemi: new TH
 function warm() { fx.warm(); crit.warm(scene, cam); pose(.016, true); look3(.016); try { stage.R.compile(scene, cam); } catch {} stage.render(.016); if (real(lens)) { lens.sheet && lens.sheet(.01); lens.update(.016); stage.render(.016); lens.clear && lens.clear(0); lens.update(.2); } }
 
 /* ───────── рейс ───────── */
-const keyOf = i => LEVELS[i].id; let loading = null;
+const keyOf = i => LEVELS[i].id; let loading = false, baked = {};
 function keep() { if (!C || C.won || !C.landed || screen === 'cinema' || !(C.done || C.held.length)) return; save.runs[keyOf(level)] = C.save(); store(); }
 async function load(i, anew) {
   level = i; const L = LEVELS[i]; if (anew) { delete save.runs[keyOf(i)]; store(); } tasks.length = 0; grabQ.length = 0; reserved.clear(); pour = null; liveHaul = null;
-  C = createCore(L, { saved: save.runs[keyOf(i)], giant: !!L.giant }); C.me.x = C.restored ? C.me.x : 0; caps(); crit.bind(C); const w = sea.setWeather(L.weather); if (w && w.then) await w; if (real(sea) && sea.env) scene.environment = sea.env; sea.calm(C.calm); fx.setLight && real(fx) && fx.setLight(sea.light || { weather: L.weather });
+  C = createCore(L, { saved: save.runs[keyOf(i)], giant: !!L.giant }); C.baked = baked[L.id] || null; C.me.x = C.restored ? C.me.x : 0; if (real(giant) && giant.reset) giant.reset(); if (real(cinema) && cinema.clean) cinema.clean(); caps(); crit.bind(C); try { const w = sea.setWeather(L.weather); if (w && w.then) await w; } catch (e) { console.warn('небо не загрузилось, оставляю прежнее: ' + e); } if (real(sea) && sea.env) scene.environment = sea.env; sea.calm(C.calm); fx.setLight && real(fx) && fx.setLight(sea.light || { weather: L.weather });
   C.bins.forEach((b, k) => { const s = sb(k); s.setOpen(b.open); if (b.open) s.setSign(b.sp.map(x => SPECIES[x].id)); s.flash(b.full ? 'full' : null); s.setLevel(b.need ? b.got / b.need : 0); });
   if (giant.root && real(giant)) giant.root.visible = !!L.giant; hands.hold(null); ui.setLevel({ index: i, name: L.name, total: C.n }); ui.setCount(C.done, C.n); slots(); acc = 0; if (C.restored) handNow(); ftue = save.taught ? null : { step: 'take', n: 0, t: 0 };
 }
@@ -79,11 +81,12 @@ function go(s) {
   else if (s === 'result') { ui.screen('result'); ui.result(res || { index: level, name: C.L.name, total: C.n, time: C.time, trips: C.trips, last: level === LEVELS.length - 1 }); }
   else ui.screen(s); sound.duck(s === 'pause' || s === 'levels' ? 1 : 0);
 }
-const start = i => load(i).then(() => { progress(); go(C.restored ? 'play' : 'cinema'); });
+const once = async f => { if (loading) return; loading = true; try { await f(); } finally { loading = false; } };   // пока рейс грузится, второй тап ничего не перемешает
+const start = i => once(async () => { await load(i); progress(); go(C.restored ? 'play' : 'cinema'); });
 const cb = {
-  onStart() { sound.unlock(); go(C.restored ? 'play' : 'cinema'); }, onNext() { start(Math.min(level + 1, LEVELS.length - 1)); }, onRestart() { load(level, true).then(() => { prepare(); go('play'); }); },
-  onPause(b) { if (b) keep(); go(b ? 'pause' : 'play'); }, onMute(b) { save.muted = b; sound.setMuted(b); store(); }, onSkip() { real(cinema) && cinema.skip(); }, onUnlockAll(b) { save.unlockAll = b; store(); progress(); },
-  onReset() { const { muted, sens, lefty } = save; save = Object.assign(fresh0(), { muted, sens, lefty }); store(); progress(); load(0).then(() => go('title')); }, onLevel(i) { keep(); start(i); },
+  onStart() { if (loading) return; sound.unlock(); go(C.restored ? 'play' : 'cinema'); }, onNext() { start(Math.min(level + 1, LEVELS.length - 1)); }, onRestart() { once(async () => { await load(level, true); prepare(); go('play'); }); },
+  onPause(b) { if (b) keep(); go(b ? 'pause' : 'play'); }, onMute(b) { save.muted = b; sound.setMuted(b); store(); }, onSkip() { if (screen === 'cinema' || screen === 'outro') real(cinema) && cinema.skip(); }, onUnlockAll(b) { save.unlockAll = b; store(); progress(); },
+  onReset() { const { muted, sens, lefty } = save; save = Object.assign(fresh0(), { muted, sens, lefty }); store(); progress(); once(async () => { await load(0); go('title'); }); }, onLevel(i) { keep(); start(i); },
   onSlot(n) { if (n < C.held.length - 1) { if (C.select(n)) { sound.play('pick'); handNow(); slots(); } } else if (n >= C.slots()) { ui.slotFx(n, 'deny'); sound.play('denied', { v: .5 }); } }, onSens(k) { save.sens = k; store(); }, onLefty(b) { save.lefty = b; store(); progress(); }, onSound: n => sound.play(n), onScreen: s => go(s), log,
 };
 const progress = () => ui.setProgress({ levels: LEVELS.map((L, i) => { const r = save.runs[keyOf(i)]; let k = save.done[i] ? 1 : 0; if (!k && r && r.s) try { let a = 0; for (const c of atob(r.s)) { const v = c.charCodeAt(0); if (v === ST.BIN || v === ST.GONE) a++; } k = a / r.n; } catch {} return { name: L.name, pct: k, weather: L.weather, total: Object.values(L.n).reduce((a, b) => a + b, 0), open: save.unlockAll || i <= save.level }; }), unlockAll: save.unlockAll, muted: save.muted, sens: save.sens, lefty: save.lefty, level });
@@ -125,8 +128,10 @@ function useBin(k) { const b = C.bins[k]; if (!C.held.length) { C.go({ kind: 'bi
 const busy = () => screen !== 'play';
 /* прицел в центре: что сделает большая кнопка */
 const aim = { near: false, mode: null, i: -1, k: -1, t: 0 };
+/* ответ прицела приходит с опозданием: после резкого поворота он про старое место — такой не берём */
+const PA = {}; function underAim(i) { const o = i * 9, H = stage.H, f = H * .5 / Math.tan(cam.fov * Math.PI / 360); let m = 1e9; for (let k = 0; k < 3; k++) { project(C.p[o + k * 3], C.p[o + k * 3 + 1], C.p[o + k * 3 + 2], PA); if (PA.back) continue; const d = Math.max(.4, C.dist(C.p[o + k * 3], C.p[o + k * 3 + 2])); m = Math.min(m, Math.hypot(PA.x - stage.W / 2, PA.y - H / 2) - SPECIES[C.sp[i]].len * .30 * f / d); } return m < 34; }
 function aiming(dt) {
-  const live = real(crit) && crit.aimAt ? crit.aimAt(stage.W / 2, stage.H * .5, 30, cam, stage.W, stage.H) : null; aim.t -= dt; if (aim.t > 0) return; aim.t = .05; const r = rayAt(stage.W / 2, stage.H * .5), h = (live && live.i >= 0 && C.st[live.i] === ST.DECK ? live : null) || pick(r, pressed ? 95 : 34, 12), [k, kd] = binAt(r, .15); let mode = null, i = -1, ok = true, bk = k;
+  const live = real(crit) && crit.aimAt ? crit.aimAt(stage.W / 2, stage.H * .5, 30, cam, stage.W, stage.H) : null; aim.t -= dt; if (aim.t > 0) return; aim.t = .05; const r = rayAt(stage.W / 2, stage.H * .5), h = (live && live.i >= 0 && C.st[live.i] === ST.DECK && underAim(live.i) ? live : null) || pick(r, pressed ? 95 : 34, 12), [k, kd] = binAt(r, .15); let mode = null, i = -1, ok = true, bk = k;
   const fitK = C.held.length ? k >= 0 && C.fits(k) >= 0 ? k : -1 : -1, bd = k >= 0 ? C.bdist(C.bins[k]) : 99, near = h && C.tdist(h.i) <= PLAY.REACH;
   if (fitK >= 0 && !(near && h.dist < kd && room() > 0)) { mode = 'throw'; ok = bd <= PLAY.THROW; } else if (h && room() > 0) { mode = near ? 'take' : 'walk'; i = h.i; } else if (k >= 0 && C.held.length) { mode = 'throw'; ok = false; } else if (h) { mode = 'take'; i = h.i; ok = false; }
   aim.mode = mode; aim.i = i; aim.k = bk; aim.ok = ok; aim.near = mode === 'take' && ok; const a = C.active0(); ui.setAction({ mode, id: mode === 'throw' ? idOf(C.held[Math.max(0, C.fits(k) >= 0 ? C.fits(k) : a >= 0 ? C.held.length - 1 : 0)]) : i >= 0 ? idOf(i) : null, ok }); ui.setAim(mode === 'throw' ? ok ? 'ok' : 'no' : mode === 'take' ? ok ? 'near' : 'no' : mode === 'walk' ? 'far' : null);
@@ -162,7 +167,6 @@ function events() {
     case 'wave': sound.play('wave_hit'); fx.wave(e.side, e.power); stage.shake(.9 * e.power); lens.sheet && lens.sheet(.75 * e.power); lens.drops(26); hands.brace(1); buzz([30, 40, 60]); if (giant.play && Math.random() < .5) giant.play('stir'); break;
         case 'drop': sound.play('net_thud'); stage.shake(e.haul ? 1 : 1.5); fx.thud && fx.thud(W3.set(C.net.x, 0, C.net.z), e.n / 300); lens.drops(30); buzz([60, 40, 90]); break;
     case 'arrive': { const g = e.g; if (g.kind === 'take') want(g.i); else if (g.kind === 'bin' && g.pour) throwTo(g.k); break; }
-    case 'win': win(); break;
   }
   C.ev.length = 0;
 }
@@ -179,7 +183,7 @@ function doHaul(h) {
   C.hauled(); log('event', 'haul', h); ui.haul(C.n); sound.play('horn', { v: .6 }); if (real(cinema) && cinema.haul) { liveHaul = cinema.haul(h); return; }
   let t = 0; C.pack(h, 0, 5.2, -9); liveHaul = { update(dt) { t += dt; const k = smooth((t - .5) / 3.2); C.carryNet(Math.sin(t * 1.7) * .3 * k, 4.6 + (1 - k) * 1.5, mix(-9, -.6, k)); if (t > 4.6) { C.drop(1); liveHaul = null; } } };
 }
-function win() { res = { index: level, name: C.L.name, total: C.n, time: C.time, trips: C.trips, last: level === LEVELS.length - 1 }; save.done[level] = 1; delete save.runs[keyOf(level)]; save.level = Math.max(save.level, Math.min(level + 1, LEVELS.length - 1)); store(); progress(); log('event', 'win', 'level ' + (level + 1) + ' time ' + C.time.toFixed(0) + ' trips ' + C.trips); later(1.1, () => screen === 'play' && go('outro')); }
+function win() { C.winHandled = true; res = { index: level, name: C.L.name, total: C.n, time: C.time, trips: C.trips, last: level === LEVELS.length - 1 }; save.done[level] = 1; delete save.runs[keyOf(level)]; save.level = Math.max(save.level, Math.min(level + 1, LEVELS.length - 1)); store(); progress(); log('event', 'win', 'level ' + (level + 1) + ' time ' + C.time.toFixed(0) + ' trips ' + C.trips); later(1.1, () => screen === 'play' && go('outro')); }
 
 /* ───────── обучение: рука показывает жест на месте ───────── */
 function project(x, y, z, o = {}) { W3.set(x, y, z).project(cam); const back = W3.z > 1; o.x = (W3.x * .5 + .5) * stage.W; o.y = (.5 - W3.y * .5) * stage.H; o.on = !back && o.x > 0 && o.x < stage.W && o.y > 0 && o.y < stage.H; o.back = back; return o; }
@@ -207,9 +211,11 @@ function sounds(dt) {
 }
 let slow = 0, frames = 0, qT = 0, haulU = 0;
 function update(dt) {
-  clock += dt; const film = screen === 'cinema' || screen === 'title' || screen === 'outro', play = screen === 'play';
+  clock += dt; stage.R.info.reset(); if (crit && crit.LOOK) crit.LOOK.TRIS = [150e3, 190e3, stage.touch ? 220e3 : 270e3][stage.q];   // вместе с качеством грубеет и куча
+  const film = screen === 'cinema' || screen === 'title' || screen === 'outro', play = screen === 'play';
   if (play) { input.update(dt); const [x, y] = input.move(); C.input.x = x; C.input.y = y; if (pressed) { holdT += dt; if (holdT > PLAY.HOLD_REPEAT) { holdT = 0; act(true); } } follow(dt); runTasks(dt); grabs(); pouring(dt); }
   if (play || (film && real(cinema) && cinema.sim !== false) || (film && !real(cinema))) { acc = Math.min(acc + dt, DT * 3); while (acc >= DT) { C.step(); acc -= DT; } }
+  if (play && C.won && !C.winHandled) win();   // тоже опросом: последняя тварь могла долететь при закрытой странице
   if (play && C.wantHaul && !liveHaul && !C.net.on) doHaul(C.landed);   // опрос, а не событие: сохранение могло застать нас ровно перед подъёмом
   if (play && liveHaul && liveHaul.update) liveHaul.update(dt);
   if (play) events(); else if (film && real(cinema)) { cinema.events ? cinema.events(C.ev) : events(); C.ev.length = 0; } else C.ev.length = 0;

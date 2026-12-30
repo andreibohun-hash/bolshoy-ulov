@@ -16,19 +16,19 @@ const RAD = t => .225 * (1 - t) ** .92 + .012;
 /* ── Щупальца в покое: yaw — куда смотрит от +Z (к +X — плюс); len, fat — личные размеры; bend — плавный изгиб; s — «змейка»; curl — спираль кончика (знак — в какую сторону);
       hump — [где по длине, высота, ширина] арки над палубой: они торчат из кучи, как на ключевом кадре */
 const ARMS = [
-  { yaw: -.20, len: 1.24, fat: 1.0, bend: -.42, s: .55, ph: .3, curl: -1.0, hump: [.46, .34, .16] },
-  { yaw: .26, len: 1.20, fat: 1.0, bend: .28, s: -.55, ph: .0, curl: 1.0, hump: [.42, .62, .17] },
-  { yaw: -.98, len: 1.26, fat: 1.22, bend: .60, s: -.55, ph: .4, curl: 1.0, hump: [.44, 1.02, .20] },
-  { yaw: .90, len: 1.10, fat: 1.04, bend: -.95, s: .6, ph: -.2, curl: -1.0, hump: [.50, .30, .16] },
-  { yaw: -1.62, len: .98, fat: 1.0, bend: .9, s: .65, ph: .2, curl: 1.0, hump: [.46, .32, .16] },
-  { yaw: 1.50, len: 1.28, fat: 1.24, bend: -.50, s: -.55, ph: .5, curl: -1.0, hump: [.43, 1.10, .20] },
-  { yaw: -2.42, len: .95, fat: .97, bend: -.6, s: .7, ph: .1, curl: -1.0, hump: [.48, .66, .18] },
-  { yaw: 2.36, len: .97, fat: .97, bend: .85, s: -.55, ph: -.3, curl: 1.0, hump: [.5, .28, .16] },
+  { at: [-.306, .17, -.63], yaw: -.50, len: 1.12, fat: 1.0, bend: .30, s: .55, ph: .3, curl: -1.0, hump: [.46, .34, .16] },
+  { at: [.306, .17, -.63], yaw: .50, len: 1.10, fat: 1.0, bend: -.25, s: -.55, ph: .0, curl: 1.0, hump: [.42, .62, .17] },
+  { at: [-.55, .17, -1.00], yaw: -1.15, len: 1.26, fat: 1.22, bend: .55, s: -.55, ph: .4, curl: 1.0, hump: [.44, 1.02, .20] },
+  { at: [.55, .17, -1.00], yaw: 1.15, len: 1.10, fat: 1.04, bend: -.70, s: .6, ph: -.2, curl: -1.0, hump: [.50, .30, .16] },
+  { at: [-.66, .17, -1.45], yaw: -1.60, len: 1.0, fat: 1.0, bend: .75, s: .65, ph: .2, curl: 1.0, hump: [.46, .32, .16] },
+  { at: [.66, .17, -1.45], yaw: 1.60, len: 1.28, fat: 1.24, bend: -.60, s: -.55, ph: .5, curl: -1.0, hump: [.43, 1.10, .20] },
+  { at: [-.58, .17, -1.95], yaw: -2.18, len: .95, fat: .97, bend: -.35, s: .7, ph: .1, curl: -1.0, hump: [.48, .66, .18] },
+  { at: [.58, .17, -1.95], yaw: 2.18, len: .97, fat: .97, bend: .45, s: -.55, ph: -.3, curl: 1.0, hump: [.5, .28, .16] },
 ];
-const STUB = 4 + NA * NB, stubAt = (k, o) => o.set(sin(ARMS[k].yaw), 0, cos(ARMS[k].yaw)).multiplyScalar(RR + (KN[0] + KN[1]) / 2 * ARMS[k].len).add(HUB);   // «плечи»: кусок тела у основания щупальца ходит за первым звеном
-const HUB = V(0, .24, -.62), RR = .30; const PIV = V(0, .30, -1.1);
-const BONES = [[0, 0, -.9], [0, .42, -1.5], [0, .40, -2.25], [0, .42, -1.12]];   // основание, мантия, хвост мантии, голова
-const EYE = { at: [.372, .785, -.875], out: [.50, .14, .85], r: .190 };
+const STUB = 4 + NA * NB, LID = STUB + NA, stubAt = (k, o) => o.set(sin(ARMS[k].yaw), 0, cos(ARMS[k].yaw)).multiplyScalar((KN[0] + KN[1]) / 2 * ARMS[k].len).add(a0.set(...ARMS[k].at)), a0 = V();   // «плечи»: кусок тела у основания щупальца ходит за первым звеном
+const PIV = V(0, .25, -1.45);
+const BONES = [[0, 0, -1.3], [0, .42, -1.65], [0, .40, -2.35], [0, .36, -1.25]];   // основание, мантия, хвост мантии, голова
+const EYE = { at: [.243, .520, -.878], out: [.13, .03, 1], r: .170 };
 
 /* палуба, порог кормовых ворот, за бортом — вода */
 const ground = (x, z) => z > -7.25 ? 0 : z > -8 ? .92 * ss(-7.25, -7.45, z) * (abs(x) < 9 ? 1 : 0) : mix(.92, -4, ss(-8, -8.5, z));
@@ -54,13 +54,13 @@ export async function loadGiant({ base = 'assets/giant/', renderer } = {}) {
   };
 
   /* ── одна сетка: тело + 8 щупалец ── */
-  const bones = [], nB = 4 + NA * NB + NA; for (let i = 0; i < nB; i++) { const b = new THREE.Bone(); b.matrixAutoUpdate = false; b.matrixWorldAutoUpdate = false; bones.push(b); }
-  const inv = bones.map((_, i) => { const m = new THREE.Matrix4(); if (i < 4) return m.makeTranslation(-BONES[i][0], -BONES[i][1], -BONES[i][2]); if (i >= STUB) { const y = ARMS[i - STUB].yaw; return m.makeRotationY(y).setPosition(stubAt(i - STUB, V())).invert(); } const k = (i - 4) / NB | 0, j = (i - 4) % NB; return m.makeTranslation(0, 0, -(KN[j] + KN[j + 1]) / 2 * ARMS[k].len); });
+  const bones = [], nB = 4 + NA * NB + NA + 4; for (let i = 0; i < nB; i++) { const b = new THREE.Bone(); b.matrixAutoUpdate = false; b.matrixWorldAutoUpdate = false; bones.push(b); }
+  const inv = bones.map((_, i) => { const m = new THREE.Matrix4(); if (i < 4) return m.makeTranslation(-BONES[i][0], -BONES[i][1], -BONES[i][2]); if (i >= LID) { const s = (i - LID >> 1) * 2 - 1; return m.makeTranslation(-EYE.at[0] * s, -EYE.at[1], -EYE.at[2]); } if (i >= STUB) { const y = ARMS[i - STUB].yaw; return m.makeRotationY(y).setPosition(stubAt(i - STUB, V())).invert(); } const k = (i - 4) / NB | 0, j = (i - 4) % NB; return m.makeTranslation(0, 0, -(KN[j] + KN[j + 1]) / 2 * ARMS[k].len); });
   const geo = merge(src.body.geometry, src.arm.geometry), mesh = new THREE.SkinnedMesh(geo, mat); mesh.name = 'giantSkin'; mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false; mesh.bindMode = 'detached';
   const skel = new THREE.Skeleton(bones, inv); mesh.bind(skel, new THREE.Matrix4()); root.add(mesh);
 
   /* ── голова как объект: глаза и веки ── */
-  const head = new THREE.Object3D(); head.matrixAutoUpdate = false; root.add(head); const eyes = [-1, 1].map(s => makeEye(s, mat, head)); const eye = eyes[1].holder;
+  const head = new THREE.Object3D(); head.matrixAutoUpdate = false; root.add(head); const eyes = [-1, 1].map(s => makeEye(s, mat, head, (src.arm.userData.lid || src.body.userData.lid))); const eye = eyes[1].holder;
 
   /* ── состояние щупалец ── */
   const arms = ARMS.map((d, k) => ({ d, k, p: Array.from({ length: NB + 1 }, () => V(0, 0, 0)), v: Array.from({ length: NB + 1 }, () => V(0, 0, 0)), tg: Array.from({ length: NB + 1 }, () => V(0, 0, 0)), N: Array.from({ length: NB }, () => V(0, 1, 0)), yaw: new Float32Array(NB), pit: new Float32Array(NB), rol: new Float32Array(NB), lat: new Float32Array(NB),
@@ -89,7 +89,7 @@ export async function loadGiant({ base = 'assets/giant/', renderer } = {}) {
   function shape(a, dt) {
     const { d, k } = a, t = S.t, B = S.B, act = S.act, lv = S.live;
     // корень — в системе тела
-    const y0 = d.yaw, rx = HUB.x + sin(y0) * RR, rz = HUB.z + cos(y0) * RR; a.r0.set(rx, HUB.y - .02, rz).applyMatrix4(bodyM);
+    const y0 = d.yaw; a.r0.set(...d.at).applyMatrix4(bodyM);
     // личный «зуд»: время от времени щупальце само перекладывается
     a.itch -= dt * (.5 + lv); if (a.itch < 0) { a.itch = 4 + rnd() * 8; a.itchA = .5 + rnd() * .5; } a.itchA *= exp(-dt * .55); const it = a.itchA * (.35 + .65 * lv);
     const slow = .55 + .55 * lv, w0 = t * slow + k * 1.7, amp = .05 + .13 * lv + .16 * it, stand = S.stand;
@@ -177,18 +177,19 @@ export async function loadGiant({ base = 'assets/giant/', renderer } = {}) {
     const put = (i, sx, sy, sz, rx, ry, rz) => { E.set(rx, ry, rz); Q.setFromEuler(E); a2.set(BONES[i][0], BONES[i][1], BONES[i][2]); a3.set(sx, sy, sz); M.compose(a2, Q, a3); bones[i].matrixWorld.multiplyMatrices(bodyM, M); };
     const sag = -.02 + .03 * sin(S.t * .4) - S.B.pitch * .5; put(0, 1, 1, 1, 0, 0, 0); put(1, 1 + heave * .8, 1 + heave * 1.05, 1 + heave * .4, sag * .3, 0, -S.mr * .30); put(2, 1 + heave * 1.0, 1 + heave * 1.2, 1 + heave * .5, sag, .03 * sin(S.t * .33), -S.mr * .45);
     // голова тянется к игроку
-    const see = open > .25 ? 1 : 0; a1.copy(S.look).sub(a2.set(0, .8, -.9).applyMatrix4(bodyM)); const ty = cl(atan2(a1.x, a1.z) - B.yaw, -.34, .34) * see * (awake ? .8 : .22) + (S.shy || 0) * -.28, tp = -cl(atan2(a1.y, hypot(a1.x, a1.z)), -.2, .3) * see * (awake ? .5 : .15) + hp + (S.shy || 0) * .16; S.headYaw += (ty - S.headYaw) * (1 - exp(-dt * 4)); S.headPitch += (tp - S.headPitch) * (1 - exp(-dt * 4));
+    const see = open > .25 ? 1 : 0; a1.copy(S.look).sub(a2.set(0, .52, -.9).applyMatrix4(bodyM)); const ty = cl(atan2(a1.x, a1.z) - B.yaw, -.34, .34) * see * (awake ? .8 : .22) + (S.shy || 0) * -.28, tp = -cl(atan2(a1.y, hypot(a1.x, a1.z)), -.2, .3) * see * (awake ? .5 : .15) + hp + (S.shy || 0) * .16; S.headYaw += (ty - S.headYaw) * (1 - exp(-dt * 4)); S.headPitch += (tp - S.headPitch) * (1 - exp(-dt * 4));
     put(3, 1 + heave * .25, 1 + heave * .3, 1, S.headPitch, S.headYaw, (S.shy || 0) * .1);
     head.matrix.multiplyMatrices(bones[3].matrixWorld, M.makeTranslation(-BONES[3][0], -BONES[3][1], -BONES[3][2])); head.matrixWorldNeedsUpdate = true;
     // веки: тяжёлые — вверх медленно, вниз быстро
     S.nextBlink -= dt * (S.open > .3 ? 1 : 0); if (S.nextBlink < 0) { S.blink = 1; S.nextBlink = rnd() < .22 ? .34 : 2.4 + rnd() * 3.6; } S.blink = max(0, S.blink - dt / .30); const bl = S.blink > 0 ? sin(PI * cl(S.blink)) ** .7 : 0;
     S.open += (open - S.open) * (1 - exp(-dt * (open > S.open ? 3.4 : 5))); S.low += (low - S.low) * (1 - exp(-dt * 5)); S.dil += ((S.open > .3 ? .62 : .25) - S.dil) * (1 - exp(-dt * 1.4));
-    eyes.forEach((e, i) => e.update(dt, S, S.open * (1 - bl) * (i === 0 && !awake ? .96 : 1), S.low + bl * .25));
+    eyes.forEach((e, i) => { e.update(dt, S, S.open * (1 - bl) * (i === 0 && !awake ? .96 : 1), S.low + bl * .25);
+      for (let q = 0; q < 2; q++) { E.set(q ? (e.aLo - .42) * .8 : -(e.aUp - .40), 0, 0); M.makeRotationFromEuler(E).setPosition(EYE.at[0] * (i * 2 - 1), EYE.at[1], EYE.at[2]); bones[LID + i * 2 + q].matrixWorld.multiplyMatrices(head.matrix, M); } });
   }
   function caps() {
     const W = root.matrixWorld, off = S.gone || !root.visible, set = (c, a, b, r) => { if (off) { c.a.set(0, -50, 0); c.b.set(0, -50, 0); return; } c.a.copy(a).applyMatrix4(W); c.b.copy(b).applyMatrix4(W); c.r = r; };
     const br = 1 + (bones[1].matrixWorld.elements[5] - 1) * 1, P = (i, x, y, z, o) => o.set(x - BONES[i][0], y - BONES[i][1], z - BONES[i][2]).applyMatrix4(bones[i].matrixWorld);
-    set(capsules[0], P(1, 0, .54, -1.55, a1), P(2, 0, .50, -2.25, a2), .56 * br); set(capsules[1], P(0, 0, .42, -1.45, a1), P(0, 0, .24, -.62, a2), .46); set(capsules[2], P(3, -.24, .72, -1.0, a1), P(3, .24, .72, -1.0, a2), .30);
+    set(capsules[0], P(1, -.16, .52, -1.75, a1), P(2, -.10, .46, -2.20, a2), .52 * br); set(capsules[1], P(1, .16, .52, -1.75, a1), P(2, .10, .46, -2.20, a2), .52 * br); set(capsules[2], P(3, -.26, .52, -1.18, a1), P(3, .26, .52, -1.18, a2), .43);
     let n = 3; for (const a of arms) { const j = [1, 3, 5, 8]; for (let c = 0; c < 3; c++) set(capsules[n++], a.p[j[c]], a.p[j[c + 1]], RAD((T[j[c]] + T[j[c + 1]]) / 2) * a.d.fat); }
   }
   function settle() { body(1e-4); for (const a of arms) { shape(a, 0); chase(a, 1 / 60, true); } caps(); }
@@ -198,12 +199,19 @@ export async function loadGiant({ base = 'assets/giant/', renderer } = {}) {
     if (o.buried !== undefined) S.buried += (cl(o.buried) - S.buried) * (1 - exp(-dt * 2)); S.motion = o.motion; look2.copy(o.look || dummyLook); root.worldToLocal(look2); S.look.copy(look2);
     if (S.gone) { caps(); return; } dt = min(dt, .1); const n = max(1, Math.ceil(dt / .0175)); for (let i = 0; i < n && !S.gone; i++) step(dt / n); caps();
   }
-  settle(); for (let i = 0; i < 90; i++) step(1 / 60); caps();
-  return { root, update, play, capsules, eye, eyes: eyes.map(e => e.holder), arm: k => arms[k].tip, get state() { return S.gone ? 'gone' : S.act ? S.act.name : S.st; }, get t() { return S.act ? S.act.t : 0; }, DUR, head, S, mesh, material: mat, wet: k => { uSkin.uWet.value = k; } };
+  /* мгновенно в сон на своё место: новый рейс после `leave`, пропуск заставки. Капсулы верны сразу */
+  function reset() {
+    if (S.act) { const r = S.act.res; S.act = null; r('reset'); }
+    S.st = 'sleep'; S.gone = false; root.visible = true; root.position.set(0, 0, 0); root.rotation.set(0, 0, 0); root.scale.setScalar(1); root.updateWorldMatrix(true, false);
+    for (const c in S.B) S.B[c] = 0; S.stand = S.live = S.open = S.low = S.blink = S.shy = S.mr = S.mp = S.headYaw = S.headPitch = 0; S.motion = null; S.buried = 1; S.nap = 6; S.nextBlink = 3; S.dil = .25; S.t = S.breath = 0; arms.forEach((a, k) => { a.itch = 2 + k * 1.3; a.itchA = 0; });   // поза одна и та же каждый раз: на ней стоят капсулы сима
+    settle(); for (let i = 0; i < 60; i++) step(1 / 60); caps();
+  }
+  reset();
+  return { root, update, play, reset, capsules, eye, eyes: eyes.map(e => e.holder), arm: k => arms[k].tip, get state() { return S.gone ? 'gone' : S.act ? S.act.name : S.st; }, get t() { return S.act ? S.act.t : 0; }, DUR, head, S, mesh, material: mat, wet: k => { uSkin.uWet.value = k; } };
 
   function merge(b, a) {
     const nb = b.attributes.position.count, na = a.attributes.position.count, N = nb + na * NA, g = new THREE.BufferGeometry(), P = new Float32Array(N * 3), Nn = new Float32Array(N * 3), U = new Float32Array(N * 2), J = new Uint8Array(N * 4), W = new Float32Array(N * 4), ib = b.index.array, ia = a.index.array, I = new Uint16Array(ib.length + ia.length * NA);
-    P.set(b.attributes.position.array); Nn.set(b.attributes.normal.array); U.set(b.attributes.uv.array); W.set(b.attributes.skinWeight.array); const bj = b.attributes.skinIndex.array; for (let i = 0; i < bj.length; i++) J[i] = bj[i] < 4 ? bj[i] : STUB + bj[i] - 4; I.set(ib);
+    P.set(b.attributes.position.array); Nn.set(b.attributes.normal.array); U.set(b.attributes.uv.array); W.set(b.attributes.skinWeight.array); const bj = b.attributes.skinIndex.array; for (let i = 0; i < bj.length; i++) J[i] = bj[i] < 4 ? bj[i] : STUB + bj[i] - 4; /* 12…15 в файле — веки: сразу за плечами */ I.set(ib);
     const ap = a.attributes.position.array, an = a.attributes.normal.array, au = a.attributes.uv.array, aj = a.attributes.skinIndex.array, aw = a.attributes.skinWeight.array;
     for (let k = 0; k < NA; k++) { const o = nb + na * k, d = ARMS[k], v2 = k % 2 ? .25 : 0; for (let i = 0; i < na; i++) { const q = o + i; P[q * 3] = ap[i * 3] * d.fat; P[q * 3 + 1] = ap[i * 3 + 1] * d.fat; P[q * 3 + 2] = ap[i * 3 + 2] * d.len; Nn.set(an.subarray(i * 3, i * 3 + 3), q * 3); const cup = au[i * 2] > .9689; U[q * 2] = au[i * 2]; U[q * 2 + 1] = au[i * 2 + 1] + (cup ? 0 : v2); for (let c = 0; c < 4; c++) { J[q * 4 + c] = 4 + k * NB + aj[i * 4 + c]; W[q * 4 + c] = aw[i * 4 + c]; } } for (let i = 0; i < ia.length; i++) I[ib.length + k * ia.length + i] = ia[i] + o; }
     g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.BufferAttribute(Nn, 3)); g.setAttribute('uv', new THREE.BufferAttribute(U, 2)); g.setAttribute('skinIndex', new THREE.BufferAttribute(J, 4)); g.setAttribute('skinWeight', new THREE.BufferAttribute(W, 4)); g.setIndex(new THREE.BufferAttribute(I, 1)); g.boundingSphere = new THREE.Sphere(V(0, .5, -.5), 12); return g;
@@ -225,7 +233,7 @@ vec3 eyeColor(vec3 d, vec3 v, float dil, out float gl, out float emi){
   vec2 q = p / R; q.y += .075 * cos(q.x * 3.6) - .03; float hx = .60, hy = mix(.075, .215, dil); vec2 e = abs(q) - vec2(hx - hy, 0.); float pd = length(vec2(max(e.x, 0.), e.y)) - hy * (1. - .22 * smoothstep(.5, 0., abs(q.x))); float pu = smoothstep(.022, -.012, pd);
   am = mix(am, vec3(.30,.07,.01), smoothstep(.10, 0., pd) * .8); am = mix(am, vec3(.006,.004,.008), pu);
   float ir = smoothstep(1.03, .985, r) * step(0., d.z); gl = ir; emi = ir * (1. - pu) * smoothstep(1., .3, r); return mix(scl, am, ir); }`;
-function makeEye(side, skin, head) {
+function makeEye(side, skin, head, luv) {
   const holder = new THREE.Object3D(), out = V(EYE.out[0] * side, EYE.out[1], EYE.out[2]).normalize(); holder.position.set(EYE.at[0] * side, EYE.at[1], EYE.at[2]);
   const X = V().crossVectors(V(0, 1, 0), out).normalize(), Y = V().crossVectors(out, X); holder.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, Y, out)); head.add(holder);
   const u = { uDil: { value: .4 }, uGlow: { value: .10 }, uUp: { value: V(0, 1, 0) }, uLo: { value: V(0, -1, 0) } }, mat = new THREE.MeshPhysicalMaterial({ roughness: .16, metalness: 0, clearcoat: 1, clearcoatRoughness: .035, envMapIntensity: .8 });
@@ -238,18 +246,19 @@ function makeEye(side, skin, head) {
         outgoingLight *= mix(.16, 1., smoothstep(-.02, .42, su)) * mix(.35, 1., smoothstep(-.02, .16, sl)); outgoingLight += vec3(.95,.90,.85) * smoothstep(.030, .012, abs(sl - .040)) * .30 * smoothstep(.0, .6, 1. - abs(ed.x)); outgoingLight += diffuseColor.rgb * eEm * uGlow + vec3(1.,.95,.86) * (gl1 * 1.15 + gl2 * .22);\n#include <opaque_fragment>`);
   };
   const ball = new THREE.Mesh(new THREE.SphereGeometry(EYE.r, 28, 20), mat); ball.receiveShadow = true; holder.add(ball);
-  const lidG = (sgn, len) => {   // створка: α от края назад, β — от уголка к уголку
-    const NAa = 7, NBb = 12, P = [], U = [], I = []; const rows = [[.0, -.015], [-.02, .035], [.05, .085], [.16, .100], [.34, .078], [.60, .070], [.95, .060], [len, .045]];
-    for (const [al, h] of rows) for (let j = 0; j <= NBb; j++) { const be = -PI / 2 + PI * j / NBb, w = cos(be), r = EYE.r * (1 + h * (.35 + .65 * w) + .012), aa = al * mix(.35, 1, w); P.push(sin(be) * r * 1.0, w * sin(aa) * r * sgn, w * cos(aa) * r); U.push(.10 + .11 * (j / NBb), (sgn > 0 ? .625 : .66) + .055 * min(1, al)); }
+  const lidG = (sgn, len) => {   // внутренняя створка под веком модели: толстый влажный край; α от края назад, β — от уголка к уголку
+    const NBb = 12, P = [], U = [], I = [], rows = [[.0, -.012], [-.03, .020], [.05, .046], [.18, .040], [.45, .028], [len, .022]];
+    for (const [al, h] of rows) for (let j = 0; j <= NBb; j++) { const be = -PI / 2 + PI * j / NBb, w = cos(be), r = EYE.r * (1 + h * (.35 + .65 * w) + .006), aa = al * mix(.35, 1, w); P.push(sin(be) * r, w * sin(aa) * r * sgn, w * cos(aa) * r); U.push(luv[0] + .012 * (j / NBb - .5), luv[1] + .008 * (min(1, al) - .5)); }
     for (let i = 0; i < rows.length - 1; i++) for (let j = 0; j < NBb; j++) { const a = i * (NBb + 1) + j, b = a + NBb + 1; sgn > 0 ? I.push(a, a + 1, b, a + 1, b + 1, b) : I.push(a, b, a + 1, a + 1, b, b + 1); }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); g.setIndex(I); g.computeVertexNormals(); return g; };
-  const up = new THREE.Mesh(lidG(1, 2.75), skin), lo = new THREE.Mesh(lidG(-1, 2.2), skin); up.castShadow = up.receiveShadow = lo.receiveShadow = true; holder.add(up, lo);
+  const up = new THREE.Mesh(lidG(1, 2.4), skin), lo = new THREE.Mesh(lidG(-1, 2.0), skin); up.castShadow = up.receiveShadow = lo.receiveShadow = true; holder.add(up, lo);
   const g = V(), q = new THREE.Quaternion(), e = new THREE.Euler(0, 0, 0, 'YXZ'); let yaw = 0, pit = 0, jt = 0, jy = 0, jp = 0;
+  const E0 = { holder, ball, up, lo, update, u, aUp: 0, aLo: 0 };
   function update(dt, S, open, low) {
-    up.rotation.x = -mix(-.20, 1.02, open); lo.rotation.x = mix(.17, .74, cl(open * 1.15 - low)); up.rotation.z = side * .10 * (1 - open);
-    holder.updateWorldMatrix(true, false); g.copy(S.look); head.parent && head.parent.localToWorld(g); holder.worldToLocal(g); let ty = cl(atan2(g.x, g.z), -.62, .62), tp = cl(atan2(g.y, hypot(g.x, g.z)), -.35, .35); if (S.shy) { ty = mix(ty, side < 0 ? -.1 : -.5, S.shy); tp = mix(tp, -.32, S.shy); }
+    E0.aUp = mix(-.24, .86, open); E0.aLo = mix(.22, .62, cl(open * 1.15 - low)); up.rotation.x = -E0.aUp; lo.rotation.x = E0.aLo;
+    holder.updateWorldMatrix(true, false); g.copy(S.look); head.parent && head.parent.localToWorld(g); holder.worldToLocal(g); let ty = cl(atan2(g.x, g.z), -.46, .46), tp = cl(atan2(g.y, hypot(g.x, g.z)), -.28, .30); if (S.shy) { ty = mix(ty, side < 0 ? -.1 : -.5, S.shy); tp = mix(tp, -.32, S.shy); }
     jt -= dt; if (jt < 0) { jt = .5 + rnd() * 1.6; jy = (rnd() - .5) * .07; jp = (rnd() - .5) * .05; }   // живой взгляд: мелкие скачки
     const k = 1 - exp(-dt * 13); yaw += (ty + jy - yaw) * k; pit += (tp + jp - pit) * k; e.set(-pit, yaw, 0); ball.quaternion.setFromEuler(e); u.uDil.value = S.dil; q.copy(ball.quaternion).invert(); const au = -up.rotation.x, al = lo.rotation.x; u.uUp.value.set(0, cos(au), -sin(au)).applyQuaternion(q); u.uLo.value.set(0, -cos(al), -sin(al)).applyQuaternion(q);
   }
-  return { holder, ball, up, lo, update, u };
+  return E0;
 }

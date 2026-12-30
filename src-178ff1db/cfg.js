@@ -46,11 +46,13 @@ export const BINS = [
 ];
 
 /* ───────── Рейсы ─────────
-   bins[k] — кого берёт бак k (пусто — бак закрыт брезентом). n — сколько кого всего. hauls — доли подъёмов сети. */
+   bins[k] — кого берёт бак k (пусто — бак закрыт брезентом). n — сколько кого всего. hauls — доли подъёмов сети.
+   nets — вместо n и hauls: кто именно в какой сети. Так сделан первый рейс: сперва по одному виду на бак, остальные приходят потом; баки закрываются по ходу рейса, и руки растут не в самом конце.
+   tail — сколько тварей может остаться на палубе, когда поднимают следующую сеть (без него — около трети). */
 export const LEVELS = [
-  { id: 'val', name: 'Девятый вал', weather: 'storm', seed: 11, storm: 1, giant: 1, hauls: [.64, .20, .16],
+  { id: 'val', name: 'Девятый вал', weather: 'storm', seed: 11, storm: 1, giant: 1, tail: 0,
     bins: [['octopus', 'squid'], ['crab', 'shrimp'], ['flounder'], ['mackerel', 'tuna'], ['mahi', 'puffer'], ['hammer', 'sword']],
-    n: { octopus: 46, squid: 42, crab: 52, shrimp: 52, flounder: 54, mackerel: 110, tuna: 24, mahi: 58, puffer: 58, hammer: 12, sword: 12 } },
+    nets: [{ octopus: 40, flounder: 36, crab: 36, mackerel: 56, mahi: 28, hammer: 4 }, { squid: 30, puffer: 28, tuna: 14, mackerel: 10, sword: 6, hammer: 4 }, { shrimp: 40, mahi: 18, crab: 10 }] },
   { id: 'shtil', name: 'Полный штиль', weather: 'clear', seed: 22, storm: .35, giant: 1, hauls: [.62, .20, .18],
     bins: [['octopus', 'star'], ['crab', 'lobster'], ['flounder', 'ray'], ['mackerel', 'tuna'], ['seabass', 'mahi'], ['hammer', 'moray'], ['turtle']],
     n: { octopus: 58, star: 68, crab: 62, lobster: 50, flounder: 50, ray: 30, mackerel: 96, tuna: 26, seabass: 68, mahi: 56, hammer: 14, moray: 42, turtle: 20 } },
@@ -64,6 +66,8 @@ export const LEVELS = [
     bins: [['octopus', 'squid', 'jelly'], ['crab', 'lobster', 'shrimp'], ['flounder', 'ray', 'star'], ['mackerel', 'tuna'], ['seabass', 'mahi', 'puffer'], ['hammer', 'sword', 'moray'], ['turtle'], ['boot', 'bottle', 'tire']],
     n: { octopus: 78, squid: 74, jelly: 60, crab: 84, lobster: 66, shrimp: 98, flounder: 70, ray: 30, star: 66, mackerel: 130, tuna: 32, seabass: 82, mahi: 64, puffer: 62, hammer: 14, sword: 14, moray: 54, turtle: 20, boot: 26, bottle: 34, tire: 14 } },
 ];
+
+for (const L of LEVELS) if (L.nets) { const size = L.nets.map(q => Object.values(q).reduce((a, b) => a + b, 0)), all = size.reduce((a, b) => a + b, 0); L.n = {}; for (const q of L.nets) for (const id in q) L.n[id] = (L.n[id] || 0) + q[id]; L.hauls = size.map(v => v / all); }
 
 /* ───────── Игрок, руки, прицел ───────── */
 export const PLAY = {
@@ -85,4 +89,4 @@ export const SHIP = {
   WAVE_EVERY: [52, 82], WAVE_ROLL: .30, WAVE_T: 5.2,               // борт черпает волну: как часто, на сколько кренит, сколько длится
   HEAD: .55,                                                       // какую долю крена голова гасит (0 — камера приколочена к палубе)
 };
-export const VERSION = '0.1.1';
+export const VERSION = '0.2.0';

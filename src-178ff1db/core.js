@@ -17,8 +17,7 @@ export function createCore(L, { saved = null, giant = true } = {}) {
   const rnd = mulberry32(L.seed * 7919 + 13), P = PHYS;
   /* ───────── кто в сети ───────── */
   const ids = SPECIES.map(s => s.id), list = [];
-  for (const k in L.n) for (let j = 0; j < L.n[k]; j++) list.push(ids.indexOf(k));
-  for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; }
+  for (const net of L.nets || [L.n]) { const a = []; for (const k in net) for (let j = 0; j < net[k]; j++) a.push(ids.indexOf(k)); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } list.push(...a); }
   const n = list.length, N3 = n * 3;
   const cuts = []; { let a = 0; L.hauls.forEach((h, k) => { a += h; cuts.push(k === L.hauls.length - 1 ? n : Math.round(a * n)); }); }
   const sp = new Uint8Array(list), st = new Uint8Array(n), haul = new Uint8Array(n), bin = new Int8Array(n).fill(-1), awake = new Uint8Array(n);
@@ -178,12 +177,14 @@ export function createCore(L, { saved = null, giant = true } = {}) {
   }
 
   /* ───────── возня: кто сейчас трепыхается ───────── */
+  /* придавлен ли соседями: таким трепыхаться некуда, иначе они дёргаются сквозь тех, кто сверху */
+  const under = i => { const o = i * 9 + 3, y = p[o + 1]; let k = 0; C.near(p[o], p[o + 2], .24, a => { if ((a / 3 | 0) !== i && p[a * 3 + 1] > y + .07 && Math.hypot(p[a * 3] - p[o], p[a * 3 + 2] - p[o + 2]) < .24) k++; }); return k > 0; };
   let fi = 0; function life(h) {
     C.excite = Math.max(.10, C.excite - h * .11);
     for (let i = 0; i < n; i++) { const s = SPECIES[sp[i]]; if (flop[i] > 0) flop[i] = Math.max(0, flop[i] - h * (s.feel === 'octo' || s.feel === 'jelly' ? .8 : 1.5)); if (s.feel === 'puffer') puff[i] += ((st[i] === ST.HAND || C.time < flopAt[i] - 4 + 0 && flop[i] > .3 ? 1 : 0) - puff[i]) * Math.min(1, h * 9); }
     const m = 1 + n / 900; for (let k = 0; k < m; k++) { fi = (fi + 1) % n; const i = fi; if (st[i] !== ST.DECK || C.time < flopAt[i]) continue; const s = SPECIES[sp[i]]; if (s.feel === 'junk' || s.feel === 'glass') { flopAt[i] = 1e9; continue; }
-      flopAt[i] = C.time + mix(7 + seed[i] * 12, .9 + seed[i] * 1.6, C.excite); flop[i] = .5 + seed[i] * .5; const o = i * 9, dx = p[o + 3] - C.me.x, dz = p[o + 5] - C.me.z, d = dx * dx + dz * dz; if (d < 9) ev('flop', { i, x: p[o + 3], z: p[o + 5], d: Math.sqrt(d) });
-      if (rnd() < (d < 30 ? .5 : .2) && s.w < 2) { wake(i); const up = (.35 + rnd() * .75) * (s.feel === 'fish' || s.feel === 'shrimp' ? 1.35 : .5) * DT, a = rnd() * PI * 2, v = (.2 + rnd() * .5) * DT; for (let k3 = 0; k3 < 3; k3++) { const f = o + k3 * 3, w = k3 === 1 ? .3 : 1; q[f] = p[f] - Math.cos(a) * v; q[f + 1] = p[f + 1] - up * w; q[f + 2] = p[f + 2] - Math.sin(a) * v; } } }
+      flopAt[i] = C.time + mix(16 + seed[i] * 24, 1.4 + seed[i] * 2.6, C.excite); const o = i * 9, low = under(i); flop[i] = (.5 + seed[i] * .5) * (low ? .22 : 1); if (low) continue; const dx = p[o + 3] - C.me.x, dz = p[o + 5] - C.me.z, d = dx * dx + dz * dz; if (d < 9) ev('flop', { i, x: p[o + 3], z: p[o + 5], d: Math.sqrt(d) });
+      if (rnd() < (d < 30 ? .32 : .12) && s.w < 2) { wake(i); const up = (.35 + rnd() * .75) * (s.feel === 'fish' || s.feel === 'shrimp' ? 1.35 : .5) * DT, a = rnd() * PI * 2, v = (.2 + rnd() * .5) * DT; for (let k3 = 0; k3 < 3; k3++) { const f = o + k3 * 3, w = k3 === 1 ? .3 : 1; q[f] = p[f] - Math.cos(a) * v; q[f + 1] = p[f + 1] - up * w; q[f + 2] = p[f + 2] - Math.sin(a) * v; } } }
   }
 
   /* ───────── игрок ───────── */
@@ -250,9 +251,10 @@ export function createCore(L, { saved = null, giant = true } = {}) {
     }
   }
   /* следующая сеть — когда палуба заметно опустела; победа — когда всё разобрано */
+  C.netAt = cuts.slice(0, -1).map((rel, k) => Math.ceil(rel - (L.tail !== undefined ? L.tail : k ? Math.max(24, (rel - cuts[k - 1]) * .4) : Math.max(40, rel * .30))));   // на каком счёте поднимут сеть k + 2
   C.wantHaul = false; function check() {
     if (C.done >= n) { if (!C.won) { C.won = true; ev('win', {}); } return; }
-    if (C.landed < C.hauls && !C.net.on && !C.wantHaul) { let rel = cuts[C.landed - 1] || 0, left = rel - C.done; const lim = C.landed === 1 ? Math.max(40, rel * .30) : Math.max(24, (cuts[C.landed - 1] - cuts[C.landed - 2]) * .4); if (left <= lim) { C.wantHaul = true; ev('haul', { haul: C.landed }); } }
+    if (C.landed < C.hauls && !C.net.on && !C.wantHaul) { if (C.landed && C.done >= C.netAt[C.landed - 1]) { C.wantHaul = true; ev('haul', { haul: C.landed }); } }
   }
   C.hauled = () => { C.wantHaul = false; };
 
@@ -262,7 +264,7 @@ export function createCore(L, { saved = null, giant = true } = {}) {
   /* ───────── сохранение: раскладка по сиду постоянна, храним состояние и точки лежащих ───────── */
   C.save = () => { const s = new Uint8Array(n), a = new Int16Array(n * 9); for (let i = 0; i < n; i++) { s[i] = st[i] === ST.FLY ? (flies.find(f => f.i === i) || {}).ok ? ST.BIN : ST.DECK : st[i] === ST.NET ? ST.SEA : st[i]; } for (let k = 0; k < a.length; k++) a[k] = Math.round(clamp(p[k], -30, 30) * 1000); return { v: 1, n, s: b64(s), p: b64(new Uint8Array(a.buffer)), side: b64(new Uint8Array(Int8Array.from(side, x => Math.round(wrap(x) * 40)).buffer)), held: [...C.held], landed: C.landed, time: Math.round(C.time), trips: C.trips, me: [me.x, me.z, me.yaw, me.pitch].map(x => +x.toFixed(3)) }; };
   function restore(d) {
-    if (!d || d.v !== 1 || d.n !== n) return false; const s = un64(d.s), a = new Int16Array(un64(d.p).buffer), sd = new Int8Array(un64(d.side).buffer); if (s.length !== n || a.length !== n * 9) return false;
+    if (!d || d.v !== 1 || d.n !== n) return false; if (d.me && !d.me.every(Number.isFinite)) return false; const s = un64(d.s), a = new Int16Array(un64(d.p).buffer), sd = new Int8Array(un64(d.side).buffer); if (s.length !== n || a.length !== n * 9) return false;
     st.set(s); for (let k = 0; k < a.length; k++) p[k] = q[k] = a[k] / 1000; C.held = (d.held || []).filter(i => st[i] === ST.HAND); for (let i = 0; i < n; i++) { side[i] = sd[i] / 40; if (st[i] === ST.HAND && !C.held.includes(i)) st[i] = ST.DECK; if (st[i] === ST.BIN || st[i] === ST.GONE) { const b = C.bins[binOf[sp[i]]]; bin[i] = b.k; b.got++; C.done++; } if (st[i] === ST.DECK) wake(i); }
     C.bins.forEach(b => { b.full = b.open && b.got >= b.need; }); C.calm = C.done / n; C.landed = d.landed; C.time = d.time || 0; C.trips = d.trips || 0; W.next = C.time + 30; if (d.me) [me.x, me.z, me.yaw, me.pitch] = d.me; C.restored = true; return true;
   }

@@ -196,6 +196,7 @@ export async function loadGiant({ base = 'assets/giant/', renderer } = {}) {
   const look2 = V();
   function step(dt) { S.t += dt; body(dt); for (const a of arms) { shape(a, dt); chase(a, dt); } }
   function update(dt, o = {}) {
+    if (!(dt > 0)) return;   // кадр нулевой длины: скорости щупалец делились бы на ноль, и NaN через капсулы уходил в героя и кучу
     if (o.buried !== undefined) S.buried += (cl(o.buried) - S.buried) * (1 - exp(-dt * 2)); S.motion = o.motion; look2.copy(o.look || dummyLook); root.worldToLocal(look2); S.look.copy(look2);
     if (S.gone) { caps(); return; } dt = min(dt, .1); const n = max(1, Math.ceil(dt / .0175)); for (let i = 0; i < n && !S.gone; i++) step(dt / n); caps();
   }
